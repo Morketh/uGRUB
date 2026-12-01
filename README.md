@@ -390,16 +390,66 @@ backend. Both targets are driven by one Python control plane, so the media
 inventory, OS classification, provisioning profiles and menu model are shared:
 USB is not deprecated and PXE is not a replacement for it.
 
+Everything that differs between machines - endpoints, network segment, theme,
+filesystem label, detection rules and unattended profiles - is declared in
+`config/` and described under [Configuration](#configuration). Nothing is read
+from environment variables, nothing is carried over between runs, and the same
+files drive the CLI, the console and the automation API.
+
 ### Layout
 
 ```
-src/provisioning/         control plane (inspect, classify, stage, plan, render)
-config/                   classification rules and the profile registry
-profiles/debian/          preseed fragments and package manifests
-pxe/                      compose stack for dnsmasq (proxy DHCP), TFTP and HTTP
-deploy/nfs/               provisioning content store layout and staging script
-docs/credentials.md       deferred credential injection contract
-state/                    local workspace: staged media, manifests, generated menus
+src/provisioning/             control plane (inspect, classify, stage, plan, render)
+config/                       the four declarative configuration files
+profiles/debian/              preseed fragments and package manifests
+pxe/                          compose stack for dnsmasq (proxy DHCP), TFTP and HTTP
+deploy/nfs/                   provisioning content store layout and staging script
+docs/                         staging, USB hardware, console and API references
+state/                        local workspace: staged media, manifests, generated menus
+```
+
+| File | Governs |
+|---|---|
+| `config/pxe.toml` | HTTP/TFTP endpoints, network, menu theme and timeout, USB mount root and label, ISO source repository |
+| `config/families.toml` | distribution detection rules and the family/category they map to |
+| `config/media-categories.toml` | top-level menu sections and their order |
+| `config/profiles.toml` | unattended profiles and the preseed/package fragments they compose |
+
+The workspace (`state/` in a checkout, or whatever `--root` names) holds
+`media/<target>/<category>/<family>/<media-id>/`, `manifests/media.json`,
+`generated/<target>/<firmware>/grub.cfg` and `preseed/<profile>.cfg`.
+
+### Requirements
+
+Python 3.13 or newer, and `pdm` to install it. The control plane itself needs
+only `pycdlib`, which parses ISO9660 and El Torito images in-process, so
+inspecting, classifying and staging media needs neither root nor any
+distribution tooling. The three interfaces differ only in what you install:
+
+```
+ugrpc                    CLI, installed with the package
+ugrpc tui                console, needs the optional Textual group
+provisioning.api         importable, no extra dependency
+```
+
+The physical USB workflow is the only part that touches hardware. It needs
+root and the tools it plans with: `fdisk`, `udevadm`, `blkid`, `findmnt`,
+`mkfs.vfat`, `mkfs.ext4`, and `grub-install` with both the `i386-pc` and
+`x86_64-efi` targets installed.
+
+PXE needs `docker` and `docker compose` for `pxe/compose.yaml`. The service
+stack additionally needs bootloader binaries that this project deliberately
+does not ship or fabricate; `generated/pxe/tftp-manifest.txt` lists them and
+how to produce them.
+
+### Installation
+
+```sh
+git clone https://github.com/Morketh/uGRUB.git
+cd uGRUB
+pdm install                 # control plane, CLI and dev tools
+pdm install -G tui          # add the Textual console
+pdm run ugrpc --version
 ```
 
 ### Quick start
@@ -415,9 +465,193 @@ pdm run ugrpc provision deploy  --target pxe
 `add-media` inspects, classifies, stages, records a checksum and regenerates the
 menus for the targets you name. `--target usb`, `--target pxe` and
 `--target both` are explicit; nothing is deployed to a target you did not ask
-for. USB partitioning is never automated: `deploy --target usb` prints the
-`fdisk`/`mkfs`/`grub-install` commands and only writes files into a mount you
-supply with `--destination`.
+for. Partitioning is never automatic: `deploy --target usb --destination <mount>`
+writes files into a stick you prepared yourself, and
+`deploy --target usb --device <node>` runs the gated hardware workflow below.
+
+### Configuration
+
+Four TOML files under `config/` are the entire configuration surface. They are
+re-read on every invocation: nothing is cached between runs and nothing is read
+from environment variables, so editing a file and re-running a command is the
+whole workflow. A missing `config/pxe.toml` falls back to the defaults below; a
+malformed file, or a known key holding the wrong type, is an error rather than a
+silent fallback.
+
+#### `config/pxe.toml`
+
+| Key | Default | Meaning |
+|---|---|---|
+| `[http] base` | `192.168.2.104:8080` | HTTP origin (host:port, no scheme) the PXE menus and preseed URLs point at |
+| `[http] media_prefix` | `/media` | HTTP path the staged media is served under |
+| `[http] preseed_prefix` | `/preseed` | HTTP path composed preseed files are served under |
+| `[tftp] server` | `192.168.2.104` | address advertised to clients as the TFTP server |
+| `[network] interface` | `vmbr0` | server interface on the provisioning segment |
+| `[network] network` | `192.168.2.0` | network address for the dnsmasq proxy-DHCP range |
+| `[network] netmask` | `255.255.255.0` | netmask for that range |
+| `[menu] theme` | `Stylish` | theme directory under `grub/themes` |
+| `[menu] timeout` | `10` | menu timeout in seconds |
+| `[usb] mount_root` | `/mnt/ugrub` | default mount root for the physical USB workflow |
+| `[usb] label` | `MULTIBOOT` | data partition label; the USB template finds its media by this label |
+| `[sources] mount` | empty | read-only ISO repository, for example an NFS mount |
+| `[sources] http_prefix` | empty | HTTP path the HTTP container serves that repository on |
+
+`[sources]` is the only pair with interacting values. Both empty is the normal
+case: the installer fetches packages from its configured mirror, and nothing in
+the repository is referenced. Both set adds `fetch=http://<http.base><http_prefix>/<iso>`
+to live media entries so the live root filesystem can be pulled from the
+original image; only then must the HTTP container also mount that repository
+read-only. Setting just one of the two has no effect: `add-media` refuses a live
+image whose root would be unserved, and a deployment plan warns for a record
+already staged that way.
+
+#### `config/families.toml`
+
+Two tables. `[families.<id>]` declares the family shown in menus and its
+`label`, `description` and `id_like` list. `[distros.<id>]` maps a distribution
+to a `family` and `category` and supplies the evidence used to recognise it:
+
+```toml
+[distros.debian]
+family = "debian"
+category = "production"
+label = "Debian"
+volume = ["^debian"]                 # regexes against the ISO volume id and file name
+markers = ["install.amd/vmlinuz"]    # paths that must exist inside the image
+```
+
+Detection is ordered: an explicit `--distro`/`--family`/`--category` override
+wins, then a `volume` pattern match (case-insensitive, against the volume
+identifier plus the file name), then `markers`. A volume match outranks a
+marker-only match and the number of marker hits breaks ties. Shipped rules cover
+`debian`, `ubuntu`, `kali`, `pika`, `rhel`, `rocky`, `almalinux`, `fedora`,
+`windows`, `freebsd` and `ubcd`; anything else is classified as `unknown`,
+which `validate` and menu generation report rather than render. Adding a
+distribution is a rule block here, not a code change.
+
+#### `config/media-categories.toml`
+
+One table per top-level menu section. `label` is what GRUB shows, `order` sets
+the sequence (a missing `order` sorts last), `description` is used in reports:
+
+```toml
+[categories.production]
+label = "Production"
+order = 10
+description = "General purpose operating system install media."
+```
+
+Category ids named by distro rules and by `--category` must exist here; an
+override naming an unknown category is refused.
+
+#### `config/profiles.toml`
+
+The unattended registry. Menus never scan `profiles/` for preseed files, so a
+profile that is not registered here cannot appear in any menu:
+
+```toml
+[[profile]]
+id = "collective-server"
+family = "debian"
+label = "Server"
+description = "Debian server: single root filesystem, SSH, standard toolchain."
+preseed  = ["profiles/debian/base.cfg", "profiles/debian/accounts.cfg",
+            "profiles/debian/automated/server.cfg"]
+packages = ["profiles/debian/packages/base.txt", "profiles/debian/packages/server.txt"]
+```
+
+`preseed` fragments are composed in the listed order and later files win on
+duplicate keys; `packages` lists are merged, de-duplicated and rendered as
+`pkgsel/include`. Paths are relative to the repository root. The composed
+document is validated before any menu can reference it, and
+`ugrpc provision add-profile` appends a block to this file, reloads the
+registry and restores the original file unchanged if validation rejects the
+result; `--dry-run` prints the block instead.
+
+### Command reference
+
+```
+ugrpc [--repo PATH] [--root PATH] [--log-level LEVEL] [--json] provision <command> [options]
+```
+
+| Global option | Default | Meaning |
+|---|---|---|
+| `--repo PATH` | the checkout containing the package | repository root holding `config/`, `profiles/` and `grub/themes` |
+| `--root PATH` | `<repo>/state` | content store: staged media, manifest, generated menus, preseed |
+| `--log-level LEVEL` | `warning` | one of `debug`, `info`, `warning`, `error` |
+| `--json` | off | machine-readable output; accepted before or after the command name on every command that supports it |
+
+Every command is a thin wrapper over `provisioning.api`, so the console and the
+API produce the same plans. Commands never start or reconfigure a service, and
+never touch a block device without the device workflow's token.
+
+```
+inspect      --iso PATH [--with-live-root] [--category C] [--family F] [--distro D] [--json]
+             classification, payloads and evidence; writes nothing
+
+add-media    --iso PATH [--name NAME] [--with-live-root] [--overwrite] [--dry-run]
+             [--category C] [--family F] [--distro D] [--target usb|pxe|both] [--json]
+             stages, checksums and registers the image, then regenerates menus
+
+remove-media --media-id ID [--yes] [--dry-run] [--target usb|pxe|both] [--json]
+             --yes is mandatory unless --dry-run is given
+
+list-media   [--target usb|pxe|both] [--json]
+             the registry, one row per media item, with staged targets
+
+list-profiles [--target usb|pxe|both] [--json]
+             the profile registry with family, label and (in JSON) validity
+
+add-profile  --id ID --family F [--label L] [--description D]
+             [--preseed PATH ...] [--packages PATH ...] [--dry-run]
+             appends to config/profiles.toml and rolls back if validation fails
+
+validate     [--target usb|pxe|both] [--json]
+             manifests, profiles, preseed composition and GRUB references; exit 2 on any problem
+
+build-menu   [--target usb|pxe|both] [--theme T] [--timeout N] [--uuid U] [--label L]
+             [--http-base HOST:PORT] [--tftp-server ADDR] [--dry-run]
+             writes generated menus and preseed files only
+
+deploy       [--target usb|pxe|both] [--destination PATH] [--dry-run]
+             [--device NODE] [--execute] [--confirm TOKEN] [--mount-root PATH]
+             [--allow-non-removable] [--theme T] [--uuid U] [--label L]
+             [--http-base HOST:PORT] [--tftp-server ADDR] [--json]
+             applies a validated plan: PXE into --root (or --destination),
+             USB into a mounted root, or the physical USB workflow with --device
+
+usb-discover [--json]
+             read-only list of whole disks with eligibility and tokens
+
+usb-inspect  --device NODE [--allow-non-removable] [--json]
+             identity, partitions and every safety verdict; exit 2 if refused
+
+usb-plan     --device NODE [--mount-root PATH] [--allow-non-removable] [--theme T]
+             [--uuid U] [--label L] [--http-base HOST:PORT] [--tftp-server ADDR] [--json]
+             the full destructive plan, never executed
+
+tui          [--workspace dashboard|media|profiles|usb|pxe|history|settings]
+             the Textual console; exits 1 with the install hint if Textual is absent
+```
+
+`--theme`, `--timeout`, `--uuid`, `--label`, `--http-base` and `--tftp-server`
+override `config/pxe.toml` for one invocation only and never write back to it.
+`--uuid` takes precedence over `--label` in the USB root search, and both are
+irrelevant to the networked menu, which addresses its server by HTTP and TFTP.
+
+`deploy --target usb` without `--device` requires `--destination`; with
+`--device` it prints the plan unless `--execute` and a confirmation token
+(`--confirm`, or an interactive terminal that asks for the node and the token)
+are also given. `deploy --target pxe` writes into the content store named by
+`--root`/`--destination` and prints the host actions it did not take.
+
+Exit codes are the same for every command:
+
+| Code | Meaning |
+|---|---|
+| 0 | success, including a plan printed without execution |
+| 1 | runtime failure: unreadable ISO, missing source, failed workflow step, I/O error |
+| 2 | invalid request or state: validation problems, unknown override, refused device, wrong or missing token, identity change, malformed configuration |
 
 ### USB hardware
 
@@ -525,3 +759,39 @@ inside an El Torito image (for example PikaOS) are refused rather than faked.
 * Existing media is never overwritten without `--overwrite`; removal requires
   `--yes` or `--dry-run`.
 
+### Troubleshooting and recovery
+
+* `ugrpc provision validate` is the single consistency check: it validates the
+  manifest, the profile registry, preseed composition and every GRUB reference,
+  lists all problems and exits 2. Run it after editing anything under `config/`.
+* A plan warning is not a failure. It names something the control plane cannot
+  verify from here: a live root that has to be fetched over HTTP, a source that
+  moved, or an installer that depends on a mirror.
+* A source ISO that disappeared is reported by `validate` and by the `iso-sources`
+  diagnostic. Re-run `add-media --overwrite` or fix `[sources]`; do not hand-edit
+  the manifest.
+* A USB run that stopped half way: `usb-inspect` first, unmount the mounts the
+  workflow created, then re-run the plan. A fresh run rewrites the partition
+  table and is the intended recovery path - see
+  `docs/usb-provisioning.md` for the full procedure.
+* A refused device names the gate that refused it. `--allow-non-removable`
+  relaxes only the removable-media check; system-disk, swap, mounted-descendant,
+  identity, capacity and stacked-device gates cannot be bypassed.
+* `--log-level debug` traces configuration resolution and staging. The console
+  shows the same record under its history workspace, which is
+  `state/history/operations.jsonl`.
+
+### Development
+
+```sh
+pdm install
+pdm run pytest          # 245 tests
+pdm run ruff check
+```
+
+The suite never writes to a block device or starts a service: USB execution is
+exercised through a fake subprocess runner and fixture disk documents, and the
+shipped GRUB template is checked with `grub-script-check` when that binary is
+available. `tests/` carries one module per subsystem - detection, staging,
+menus, preseed, packages, deployment, USB discovery/safety/workflow, API, CLI
+and console - and `src/provisioning/` keeps the same boundaries.
