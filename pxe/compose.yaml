@@ -30,11 +30,6 @@ services:
       # Authoritative server configuration, produced by the control plane:
       #   ugrpc provision deploy --target pxe
       - "${UGRUB_STORE:-/srv/nfs/ugrub}/generated/pxe/nginx.conf:/etc/nginx/conf.d/default.conf:ro"
-    # GRUB reuses the same source ports on every boot. A tuple held by the
-    # previous boot makes the next one stall on its first SYN, so half-closed
-    # sockets are reaped quickly instead of lingering for a minute each.
-    sysctls:
-      net.ipv4.tcp_fin_timeout: "5"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
       interval: 30s
