@@ -391,3 +391,91 @@ $ sudo grub-mkconfig -o /boot/grub/grub.cfg
 - Not every menu entry is tested, but you got the idea how to make it work for you.
 - Also there is a small bug in NixOS multiboot for live iso files. This can be easily fixed by following [this wiki](https://nixos.wiki/wiki/NixOS_Installation_Guide/multibootusb).
 - That's all, Have Fun.
+
+***
+
+## Universal USB and PXE provisioning platform
+
+This fork keeps the original USB multiboot workflow and adds a networked PXE
+backend. Both targets are driven by one Python control plane, so the media
+inventory, OS classification, provisioning profiles and menu model are shared:
+USB is not deprecated and PXE is not a replacement for it.
+
+### Layout
+
+```
+src/provisioning/         control plane (inspect, classify, stage, plan, render)
+config/                   classification rules and the profile registry
+profiles/debian/          preseed fragments and package manifests
+pxe/                      compose stack for dnsmasq (proxy DHCP), TFTP and HTTP
+deploy/nfs/               provisioning content store layout and staging script
+docs/credentials.md       deferred credential injection contract
+state/                    local workspace: staged media, manifests, generated menus
+```
+
+### Quick start
+
+```sh
+pdm install
+pdm run ugrpc provision inspect --iso images/linux/debian/debian-13.3.0-amd64-netinst.iso
+pdm run ugrpc provision add-media --iso images/linux/debian/debian-13.3.0-amd64-netinst.iso --target both
+pdm run ugrpc provision validate
+pdm run ugrpc provision deploy  --target pxe
+```
+
+`add-media` inspects, classifies, stages, records a checksum and regenerates the
+menus for the targets you name. `--target usb`, `--target pxe` and
+`--target both` are explicit; nothing is deployed to a target you did not ask
+for. USB partitioning is never automated: `deploy --target usb` prints the
+`fdisk`/`mkfs`/`grub-install` commands and only writes files into a mount you
+supply with `--destination`.
+
+The legacy script in `support_scripts/create_MBUSB.py` is untouched and still
+works; `tests/test_usb_regression.py` asserts that the new backend describes the
+same partition layout, labels and GRUB installation targets.
+
+### Menu model
+
+Menus are generated from the media manifest, not from directory names:
+
+```
+Production
+└── Debian
+    └── Debian 13.3.0
+        ├── Install normally
+        └── Unattended Collective Installer
+            ├── Server
+            ├── Workstation
+            └── Minimal
+Security
+└── Kali
+Diagnostics and Recovery
+└── UBCD
+```
+
+Unattended entries come from `config/profiles.toml` only. Profiles are composed
+from preseed fragments, package lists and per-role automated settings; the
+composer applies "later fragment wins" override semantics and validates the
+result before any menu can reference it.
+
+### PXE
+
+The `pxe/` directory holds a three service compose stack that is never started by
+`ugrpc`: `http` (media, preseed, network GRUB menu), `tftp` (bootloader payloads)
+and `dnsmasq` (proxy DHCP, `dhcp-range=...,proxy`, no leases). Each service has
+its own container name and configuration, so
+`docker compose up -d --no-deps <service>` changes exactly one of them. See
+`pxe/README.md`.
+
+Network boot support is decided per image from evidence, not assumed: live media
+needs its root filesystem (`--with-live-root`) and images whose kernel lives
+inside an El Torito image (for example PikaOS) are refused rather than faked.
+
+### Safety
+
+* No command formats, partitions or mounts a device.
+* No command starts, restarts or reconfigures a service.
+* No credential, password hash or SSH key is generated or served.
+* Existing media is never overwritten without `--overwrite`; removal requires
+  `--yes` or `--dry-run`.
+
