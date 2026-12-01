@@ -1,0 +1,26 @@
+# PXE deployment configuration.
+#
+# These values are consumed by the CLI, the TUI and the automation API through
+# provisioning.api.menus.grub_options. They describe what the generated
+# artifacts point at; they do not activate any service.
+
+[http]
+base = "192.168.2.104:8080"
+media_prefix = "/media"
+preseed_prefix = "/preseed"
+
+[tftp]
+server = "192.168.2.104"
+
+[network]
+interface = "vmbr0"
+network = "192.168.2.0"
+netmask = "255.255.255.0"
+
+[menu]
+theme = "Stylish"
+timeout = 10
+
+[usb]
+mount_root = "/mnt/ugrub"
+label = "MULTIBOOT"

@@ -1,0 +1,267 @@
+"""Automation API: services, models, validation and shared state."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from provisioning.api.application import ProvisioningApplication, load_pxe_settings
+from provisioning.api.media import MediaService, deployment_path, media_identifier, payload_map
+from provisioning.api.menus import MenuService, grub_options
+from provisioning.api.models import DeploymentPlanView, OperationRecord
+from provisioning.api.profiles import ProfileService
+from provisioning.api.pxe import PxeService
+from provisioning.api.usb import UsbService
+from provisioning.errors import ProvisioningError, ValidationError
+from usb_fixtures import FakeRunner, disk, lsblk_document, partition, system_probe
+
+
+def application(repo_root: Path, tmp_path: Path) -> ProvisioningApplication:
+    return ProvisioningApplication(repo_root, tmp_path / "state")
+
+
+def test_health_reports_clean_configuration(repo_root: Path, tmp_path: Path) -> None:
+    assert application(repo_root, tmp_path).health() == []
+
+
+def test_settings_come_from_configuration(repo_root: Path, tmp_path: Path) -> None:
+    settings = load_pxe_settings(repo_root)
+    assert settings.http_base == "192.168.2.104:8080"
+    assert settings.mount_root == "/mnt/ugrub"
+    assert settings.theme == "Stylish"
+
+
+def test_missing_settings_file_falls_back_to_defaults(tmp_path: Path) -> None:
+    repository = tmp_path / "repo"
+    repository.mkdir()
+    settings = load_pxe_settings(repository)
+    assert settings.http_base
+    assert settings.tftp_server
+
+
+def test_media_add_and_views(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    service = MediaService(app)
+    result = service.add(debian_iso, ("usb", "pxe"))
+    assert result.dry_run is False
+    assert result.media_id == "debian-13.3.0-amd64"
+    views = service.views()
+    assert len(views) == 1
+    view = views[0]
+    assert view.target("usb").staged is True
+    assert view.target("pxe").staged is True
+    assert view.firmware == "BIOS + UEFI"
+    assert view.sha256
+
+
+def test_media_add_dry_run_leaves_manifest_empty(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    result = MediaService(app).add(debian_iso, ("usb",), dry_run=True)
+    assert result.dry_run is True
+    assert not app.workspace.manifest_path.exists()
+
+
+def test_media_add_rejects_unsupported_layout(repo_root: Path, tmp_path: Path, windows_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    with pytest.raises(ValidationError, match="no implemented boot adapter"):
+        MediaService(app).add(windows_iso, ("usb",))
+
+
+def test_media_remove_only_targets_requested(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    service = MediaService(app)
+    added = service.add(debian_iso, ("usb", "pxe"))
+    service.remove(added.media_id, ("usb",))
+    view = service.views()[0]
+    assert view.target("usb").staged is False
+    assert view.target("pxe").staged is True
+
+
+def test_media_identifier_and_paths_are_shared() -> None:
+    assert deployment_path("usb", "production", "debian", "id") == "images/production/debian/id"
+    assert deployment_path("pxe", "production", "debian", "id") == "media/pxe/production/debian/id"
+
+
+def test_profiles_resolve_and_preview(repo_root: Path, tmp_path: Path) -> None:
+    service = ProfileService(application(repo_root, tmp_path))
+    views = service.views()
+    assert [view.profile_id for view in views] == ["collective-minimal", "collective-server", "collective-workstation"]
+    assert all(view.valid for view in views)
+    preview = service.preview("collective-server")
+    assert "pkgsel/include" in preview.preseed
+    assert "openssh-server" in preview.packages
+    assert preview.valid
+
+
+def test_menu_preview_contains_both_targets(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    MediaService(app).add(debian_iso, ("usb", "pxe"))
+    service = MenuService(app)
+    options = grub_options(app)
+    usb_text = service.preview("usb", "uefi", options)
+    pxe_text = service.preview("pxe", "uefi", options)
+    assert "search --no-floppy" in usb_text
+    assert "(http," in pxe_text
+    assert "--fs-uuid" not in pxe_text
+
+
+def test_write_menus_produces_independent_artifacts(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    MediaService(app).add(debian_iso, ("usb", "pxe"))
+    written = MenuService(app).write(("usb", "pxe"), grub_options(app))
+    names = {path.name for path in written}
+    assert "grub.cfg" in names
+    assert (app.workspace.root / "generated" / "usb" / "uefi" / "grub.cfg").is_file()
+    assert (app.workspace.root / "generated" / "pxe" / "uefi" / "grub.cfg").is_file()
+
+
+def test_pxe_config_and_bootloader_inventory(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    MediaService(app).add(debian_iso, ("pxe",))
+    MenuService(app).write(("pxe",), grub_options(app))
+    service = PxeService(app)
+    config = service.config()
+    assert config.media_count == 1
+    assert config.http_base == "192.168.2.104:8080"
+    assert config.dnsmasq_present is True
+    entries = {entry.name: entry for entry in service.bootloaders()}
+    assert "grubnetx64.efi" in entries
+    assert entries["grubnetx64.efi"].exists is False
+    assert any("missing UEFI loader" in problem for problem in service.missing_bootloaders())
+
+
+def test_pxe_bootloader_inventory_detects_present_files(repo_root: Path, tmp_path: Path) -> None:
+    app = application(repo_root, tmp_path)
+    tftp = app.workspace.root / "tftp"
+    tftp.mkdir(parents=True)
+    for name in ("grubnetx64.efi", "pxelinux.0", "ldlinux.c32"):
+        (tftp / name).write_bytes(b"loader")
+    entries = {entry.name: entry for entry in PxeService(app).bootloaders()}
+    assert entries["grubnetx64.efi"].status == "present"
+    assert entries["grubnetx64.efi"].sha256
+    assert not any("missing" in problem for problem in PxeService(app).missing_bootloaders())
+
+
+def test_pxe_diagnostics_are_read_only_and_honest(repo_root: Path, tmp_path: Path) -> None:
+    app = application(repo_root, tmp_path)
+    checks = {check.check_id: check for check in PxeService(app).diagnostics()}
+    assert checks["http-reachable"].status == "skip"
+    assert checks["dhcp-options"].status == "skip"
+    assert "no local check" in checks["nfs-store"].detail
+    assert checks["loader-uefi"].status == "fail"
+
+
+def test_pxe_services_never_claim_running_state(repo_root: Path, tmp_path: Path) -> None:
+    services = PxeService(application(repo_root, tmp_path)).services()
+    assert {service.name for service in services} == {"http", "tftp", "dnsmasq"}
+    assert all(service.state == "unknown" for service in services)
+
+
+def test_pxe_clients_are_an_honest_empty_state(repo_root: Path, tmp_path: Path) -> None:
+    clients, note = PxeService(application(repo_root, tmp_path)).clients()
+    assert clients == []
+    assert "no pxe client inventory source" in note.lower()
+
+
+def test_usb_plan_uses_shared_safety(repo_root: Path, tmp_path: Path) -> None:
+    runner = FakeRunner(lsblk_payloads=[lsblk_document([disk(name="sdb", size=16 * 1024**3, partitions=[])])])
+    probe = system_probe(tmp_path)
+    app = application(repo_root, tmp_path)
+    service = UsbService(app, runner=runner, probe=probe, mount_root=str(tmp_path / "mnt"))
+    plan = service.plan("/dev/sdb")
+    assert isinstance(plan, DeploymentPlanView)
+    assert plan.target == "usb"
+    assert plan.token == "ultrafit-16g-abcdef"
+    assert plan.destructive_steps
+    assert not plan.problems
+
+
+def test_usb_plan_refuses_system_disk(repo_root: Path, tmp_path: Path) -> None:
+    root_disk = disk(
+        name="nvme0n1",
+        size=400 * 1024**3,
+        transport="nvme",
+        removable=False,
+        serial="ROOT",
+        partitions=[partition("nvme0n1", 2, 390 * 1024**3, mounted=["/"])],
+    )
+    runner = FakeRunner(lsblk_payloads=[lsblk_document([root_disk])])
+    app = application(repo_root, tmp_path)
+    service = UsbService(app, runner=runner, probe=system_probe(tmp_path), mount_root=str(tmp_path / "mnt"))
+    from provisioning.deployment.usb_device.workflow import UnsafeDeviceError
+
+    with pytest.raises(UnsafeDeviceError):
+        service.plan("/dev/nvme0n1")
+
+
+def test_usb_discovery_reports_error_without_raising(repo_root: Path, tmp_path: Path) -> None:
+    from provisioning.deployment.usb_device.runner import CommandResult
+
+    runner = FakeRunner(lsblk_payloads=[lsblk_document([])], failures={"lsblk": CommandResult(("lsblk",), 127, "", "lsblk: not found")})
+    app = application(repo_root, tmp_path)
+    service = UsbService(app, runner=runner, probe=system_probe(tmp_path), mount_root=str(tmp_path / "mnt"))
+    views, error = service.discover()
+    assert views == []
+    assert error
+
+
+def test_history_records_and_refuses_secrets(repo_root: Path, tmp_path: Path) -> None:
+    app = application(repo_root, tmp_path)
+    record = app.history.start("pxe.plan", target="pxe", summary="generate artifacts")
+    app.history.finish(record, status="ok", steps=("write menus",))
+    stored = app.history.list()
+    assert stored[0].status == "ok"
+    assert stored[0].steps == ("write menus",)
+    with pytest.raises(ProvisioningError, match="refuses to store"):
+        app.history.append(OperationRecord(operation_id="x", kind="test", status="ok", started="now", summary="password=hunter2"))
+
+
+def test_history_survives_corrupt_lines(repo_root: Path, tmp_path: Path) -> None:
+    app = application(repo_root, tmp_path)
+    path = app.workspace.root / "history" / "operations.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("not json\n", encoding="utf-8")
+    assert app.history.list() == []
+
+
+def test_api_and_cli_listing_agree(repo_root: Path, tmp_path: Path, debian_iso: Path, capsys) -> None:  # noqa: ANN001
+    app = application(repo_root, tmp_path)
+    MediaService(app).add(debian_iso, ("usb",))
+    api_ids = [view.media_id for view in MediaService(app).views()]
+    from provisioning.cli import main
+
+    code = main(["--repo", str(repo_root), "--root", str(tmp_path / "state"), "provision", "list-media", "--json"])
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [row["media_id"] for row in payload] == api_ids
+
+
+def test_dashboard_uses_backend_state(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    MediaService(app).add(debian_iso, ("usb", "pxe"))
+    data = app.dashboard()
+    assert data.media_total == 1
+    assert data.media_by_category == {"production": 1}
+    assert data.profiles_total == 3
+    assert data.profiles_invalid == 0
+    assert data.pxe is not None
+    assert data.media_pxe_staged == 1
+
+
+def test_payload_map_requires_kernel_for_debian(debian_iso: Path, repo_root: Path) -> None:
+    from provisioning.media.detect import classify
+    from provisioning.media.inspect import inspect_iso
+
+    image = inspect_iso(debian_iso)
+    metadata = classify(image, __import__("provisioning.media.detect", fromlist=["ClassificationRules"]).ClassificationRules.load(repo_root / "config"))
+    payloads = payload_map(image, metadata.handler, metadata.family, False)
+    assert payloads["kernel"] == "install.amd/vmlinuz"
+
+
+def test_media_identifier_is_stable(monkeypatch, repo_root: Path) -> None:  # noqa: ANN001
+    from types import SimpleNamespace
+
+    metadata = SimpleNamespace(distro="Debian", version="13.3.0", arch="amd64")
+    assert media_identifier(metadata) == "debian-13.3.0-amd64"
