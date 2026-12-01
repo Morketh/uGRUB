@@ -2,16 +2,35 @@
     "version": "0.2.0",
     "configurations": [
       {
-        "name": "uGRUB: Create Multiboot USB",
+        "name": "ugrpc: USB device plan",
         "type": "debugpy",
         "request": "launch",
-        "program": "${workspaceFolder}/support_scripts/create_MBUSB.py",
+        "module": "provisioning.cli",
+        "console": "integratedTerminal",
+        "args": "provision usb-plan --device ${input:deviceNode}",
+        "env": {
+          "PYTHONUNBUFFERED": "1"
+        },
+        "cwd": "${workspaceFolder}/src"
+      },
+      {
+        "name": "ugrpc: provision (pick args)",
+        "type": "debugpy",
+        "request": "launch",
+        "module": "provisioning.cli",
         "console": "integratedTerminal",
         "args": "${command:pickArgs}",
         "env": {
           "PYTHONUNBUFFERED": "1"
-        }
+        },
+        "cwd": "${workspaceFolder}/src"
+      }
+    ],
+    "inputs": [
+      {
+        "id": "deviceNode",
+        "type": "promptString",
+        "description": "USB block device node (for example /dev/sdb)"
       }
     ]
   }
-  
