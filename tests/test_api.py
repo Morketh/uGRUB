@@ -344,3 +344,65 @@ def test_editions_render_as_distinct_menu_entries(repo_root: Path, tmp_path: Pat
     text = MenuService(app).preview("usb", "uefi", grub_options(app))
     assert "Ubuntu 24.04.4 Desktop" in text
     assert "Ubuntu 24.04.4 Server" in text
+
+
+def register_legacy_record(app: ProvisioningApplication, iso: Path, media_id: str) -> None:
+    """Register a record the way the pre-edition schema would have keyed it."""
+    from provisioning.media.manifest import BootCapabilities, MediaRecord
+
+    app.manifest.add(
+        MediaRecord(
+            media_id=media_id,
+            name="Ubuntu 24.04.3",
+            category="production",
+            family="debian",
+            distro="ubuntu",
+            version="24.04.3",
+            arch="amd64",
+            handler="casper_live",
+            iso_filename=iso.name,
+            iso_size=iso.stat().st_size,
+            capabilities=BootCapabilities(bios=True, uefi=True, usb=True, pxe=True, normal=True),
+        )
+    )
+    app.save_manifest()
+
+
+def test_readd_reuses_the_registered_identifier(repo_root: Path, tmp_path: Path, ubuntu_24043_server_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    register_legacy_record(app, ubuntu_24043_server_iso, "ubuntu-24.04.3-amd64")
+    service = MediaService(app)
+
+    with pytest.raises(DuplicateMediaError):
+        service.add(ubuntu_24043_server_iso, ("usb",))
+
+    added = service.add(ubuntu_24043_server_iso, ("usb",), overwrite=True)
+    assert added.media_id == "ubuntu-24.04.3-amd64"
+    assert list(app.manifest.records) == ["ubuntu-24.04.3-amd64"]
+    record = app.manifest.records["ubuntu-24.04.3-amd64"]
+    assert record.edition == "server"
+    assert any("reused registered id ubuntu-24.04.3-amd64" in note for note in record.notes)
+
+
+def test_readd_dry_run_reports_the_registered_identifier(repo_root: Path, tmp_path: Path, ubuntu_24043_server_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    register_legacy_record(app, ubuntu_24043_server_iso, "ubuntu-24.04.3-amd64")
+    before = app.workspace.manifest_path.read_text(encoding="utf-8")
+    with pytest.raises(DuplicateMediaError):
+        MediaService(app).add(ubuntu_24043_server_iso, ("usb",), dry_run=True)
+    result = MediaService(app).add(ubuntu_24043_server_iso, ("usb",), dry_run=True, overwrite=True)
+    assert result.media_id == "ubuntu-24.04.3-amd64"
+    assert app.workspace.manifest_path.read_text(encoding="utf-8") == before
+
+
+def test_a_different_image_of_the_same_release_gets_the_edition_identifier(
+    repo_root: Path,
+    tmp_path: Path,
+    ubuntu_24043_server_iso: Path,
+    ubuntu_24043_desktop_iso: Path,
+) -> None:
+    app = application(repo_root, tmp_path)
+    register_legacy_record(app, ubuntu_24043_server_iso, "ubuntu-24.04.3-amd64")
+    added = MediaService(app).add(ubuntu_24043_desktop_iso, ("usb",))
+    assert added.media_id == "ubuntu-24.04.3-desktop-amd64"
+    assert sorted(app.manifest.records) == ["ubuntu-24.04.3-amd64", "ubuntu-24.04.3-desktop-amd64"]

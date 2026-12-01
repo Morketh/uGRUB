@@ -242,6 +242,9 @@ class MediaService:
             )
 
         media_id = media_identifier(metadata)
+        reused_id = self._registered_identifier(Path(iso_path), metadata, inspection.size_bytes)
+        if media_id not in self.app.manifest.records and reused_id:
+            media_id = reused_id
         existing = self.app.manifest.records.get(media_id)
         if existing is not None and not overwrite:
             raise DuplicateMediaError(f"media {media_id} is already registered; pass overwrite to replace it")
@@ -250,6 +253,9 @@ class MediaService:
         name_parts = [metadata.label, metadata.version]
         if metadata.edition:
             name_parts.append(metadata.edition.title())
+        notes = list(metadata.notes)
+        if reused_id and media_id == reused_id:
+            notes.append(f"reused registered id {reused_id} for {Path(iso_path).name}")
         record = MediaRecord(
             media_id=media_id,
             name=name or " ".join(part for part in name_parts if part),
@@ -273,7 +279,7 @@ class MediaService:
             ),
             profiles=list(profiles),
             targets={},
-            notes=list(metadata.notes),
+            notes=notes,
             payload_sources=dict(inspection.payloads),
         )
 
@@ -334,6 +340,31 @@ class MediaService:
         except ValueError:
             return False
         return True
+
+    def _registered_identifier(self, iso_path: Path, metadata: MediaMetadata, size_bytes: int) -> str:
+        """Return the id an already-registered copy of this image is stored under.
+
+        Identifiers can gain or lose segments when classification rules change.
+        Matching the source image - same file name, byte size and classification -
+        keeps the identifier a record was registered under, so re-adding an image
+        that predates the current rules updates that record instead of creating a
+        second one beside it.
+
+        Args:
+            iso_path: Source image being added.
+            metadata: Classification result for the image.
+            size_bytes: Source image size.
+
+        Returns:
+            The registered identifier, or an empty string when the image is new.
+        """
+        filename = iso_path.name
+        for record in self.app.manifest.records.values():
+            same_image = record.iso_filename == filename and record.iso_size == size_bytes
+            same_classification = record.distro == metadata.distro and record.version == metadata.version and record.arch == metadata.arch
+            if same_image and same_classification:
+                return record.media_id
+        return ""
 
     def remove(self, media_id: str, targets: tuple[str, ...], *, dry_run: bool = False) -> list[str]:
         """Remove staged media for the given targets.

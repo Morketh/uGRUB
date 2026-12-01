@@ -549,6 +549,14 @@ colliding. Distributions without edition rules keep the short
 `distro-version-arch` identifier, and a record whose evidence matches no
 edition keeps it too.
 
+Identifiers belong to records, not to rules: re-adding an image that is already
+registered (same file name, byte size and classification) reuses the identifier
+that record was registered under, so media registered before an edition rule
+existed stays addressable and `--overwrite` updates that record instead of
+creating a second one beside it. A different image of the same release - a
+Desktop ISO next to the registered Server one - still gets its own edition
+identifier.
+
 #### `config/media-categories.toml`
 
 One table per top-level menu section. `label` is what GRUB shows, `order` sets

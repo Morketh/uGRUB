@@ -143,6 +143,18 @@ def ubuntu_2510_iso(media_dir: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
+def ubuntu_24043_server_iso(media_dir: Path) -> Path:
+    """Ubuntu 24.04.3 server image, as published upstream."""
+    return build_iso(media_dir / "ubuntu-24.04.3-live-server-amd64.iso", "Ubuntu-Server 24.04.3 LTS amd64", dict(CASPER_FILES))
+
+
+@pytest.fixture(scope="session")
+def ubuntu_24043_desktop_iso(media_dir: Path) -> Path:
+    """Ubuntu 24.04.3 desktop image, as published upstream."""
+    return build_iso(media_dir / "ubuntu-24.04.3-desktop-amd64.iso", "Ubuntu 24.04.3 LTS amd64", dict(CASPER_FILES))
+
+
+@pytest.fixture(scope="session")
 def rhel_iso(media_dir: Path) -> Path:
     """RHEL install layout."""
     return build_iso(
