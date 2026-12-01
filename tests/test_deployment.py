@@ -302,3 +302,16 @@ def test_tftp_chainload_selects_a_menu_per_firmware(workspace: Workspace, debian
     efi_branch, bios_branch = text.split('if [ "$grub_platform" = "efi" ]; then', 1)[1].split("else", 1)
     assert "net_bootp" not in efi_branch
     assert "net_bootp" in bios_branch
+
+
+def test_bios_nbp_config_is_embedded_and_self_sufficient(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """The BIOS image must bring the network up before it reads anything over it."""
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(model_for(record, registry, rules, "pxe"), GrubOptions(), preseed_documents=preseed_documents(registry))
+    text = next(artifact.content or "" for artifact in plan.artifacts if artifact.relative_path == "generated/pxe/grub/grub-bios.cfg")
+    body = "\n".join(line for line in text.splitlines() if not line.startswith("#"))
+    assert "insmod pxe" in body
+    assert body.index("net_bootp") < body.index("configfile")
+    assert "/grub/bios/grub.cfg" in text
+    assert "efinet" not in text
+    assert "grub-mkimage -O i386-pc-pxe" in text
