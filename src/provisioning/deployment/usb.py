@@ -1,56 +1,29 @@
 """Removable media deployment backend.
 
-Partition layout, filesystem labels and GRUB installation commands mirror
-``support_scripts/create_MBUSB.py`` so the USB product keeps behaving the way it
-always has. Formatting is never performed by this module: the plan contains the
-commands, and a human runs them deliberately.
+Partition layout, filesystem labels and GRUB installation commands are the
+product specification that USB media has always used. Formatting is never
+performed by this module: the plan contains the commands, and a human runs them
+deliberately, or hands them to the device workflow in
+:mod:`provisioning.deployment.usb_device`.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from pathlib import Path
 
 from provisioning.deployment.base import Artifact, DeploymentPlan, DeploymentTarget
+from provisioning.deployment.usb_device.layout import PARTITIONS, PartitionSpec, fdisk_script
 from provisioning.errors import ValidationError
 from provisioning.grub.generate import GrubOptions, render_removable_config
 from provisioning.grub.model import MenuModel
 from provisioning.preseed.compose import PreseedDocument
 
-EFI_SIZE = "+300M"
-SHARED_SIZE = "+500M"
 EFI_LABEL = "EFI"
 SHARED_LABEL = "SHARED"
 MULTIBOOT_LABEL = "MULTIBOOT"
 USB_MEDIA_PREFIX = "images"
 
-
-@dataclass(frozen=True)
-class PartitionSpec:
-    """One USB partition.
-
-    Attributes:
-        number: Partition number on the device.
-        size: fdisk size expression, or an empty string for "rest of device".
-        fstype: fdisk partition type hex code.
-        filesystem: Filesystem created on the partition.
-        label: Filesystem label.
-        mountpoint: Mount point used while populating the media.
-    """
-
-    number: int
-    size: str
-    fstype: str
-    filesystem: str
-    label: str
-    mountpoint: str
-
-
-PARTITIONS: tuple[PartitionSpec, ...] = (
-    PartitionSpec(1, EFI_SIZE, "c", "vfat", EFI_LABEL, "/mnt/boot/efi"),
-    PartitionSpec(2, SHARED_SIZE, "83", "ext4", SHARED_LABEL, "/mnt/shared"),
-    PartitionSpec(3, "", "83", "ext4", MULTIBOOT_LABEL, "/mnt"),
-)
+__all__ = ["PARTITIONS", "PartitionSpec", "UsbBackend"]
 
 
 class UsbBackend(DeploymentTarget):
@@ -164,9 +137,9 @@ def _host_actions(device: str) -> list[str]:
     efi = f"{device}{suffix}1"
     shared = f"{device}{suffix}2"
     root = f"{device}{suffix}3"
-    fdisk_script = "o\\nn\\np\\n1\\n\\n+300M\\nt\\nc\\nn\\np\\n2\\n\\n+500M\\nn\\np\\n3\\n\\n\\nw\\n"
+    script = fdisk_script()
     return [
-        f"printf '{fdisk_script}' | sudo fdisk {device}",
+        f"printf '{script}' | sudo fdisk {device}",
         f"sudo partprobe {device}",
         f"sudo mkfs.vfat -F 32 -n {EFI_LABEL} {efi}",
         f"sudo mkfs.ext4 -F -L {SHARED_LABEL} {shared}",
