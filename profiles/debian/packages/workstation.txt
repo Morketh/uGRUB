@@ -1,0 +1,3 @@
+# Workstation role packages.
+firefox-esr
+network-manager

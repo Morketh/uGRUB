@@ -1,0 +1,7 @@
+# Base package set present on every Collective system.
+ca-certificates
+curl
+gnupg
+git
+sudo
+vim

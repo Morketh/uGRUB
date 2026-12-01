@@ -1,0 +1,5 @@
+# Collective-wide tooling. Docker and Tailscale are deliberately absent:
+# their installation is a deferred post-install action.
+htop
+jq
+tmux
