@@ -44,6 +44,10 @@ class GrubOptions:
         tftp_server: TFTP server address advertised to PXE clients.
         media_prefix: Path prefix of staged media inside the served HTTP root.
         preseed_prefix: Path prefix of generated preseed files.
+        iso_base_url: HTTP origin serving the original ISO repository, empty
+            when the repository is not served.
+        iso_mount: Filesystem path of that repository, used to map a source
+            ISO path onto ``iso_base_url``.
     """
 
     theme: str = "Stylish"
@@ -54,6 +58,8 @@ class GrubOptions:
     tftp_server: str = "192.168.2.104"
     media_prefix: str = "/media"
     preseed_prefix: str = "/preseed"
+    iso_base_url: str = ""
+    iso_mount: str = ""
 
     def http_root(self) -> str:
         """Return the GRUB HTTP device expression for the configured server."""
@@ -380,15 +386,37 @@ def _require_firmware(firmware: str) -> None:
 
 
 def _live_root_arg(record, target: str, options: GrubOptions | None) -> str:  # noqa: ANN001
-    """Return the squashfs fetch argument for a live image, when the payload is staged."""
+    """Return the root-filesystem argument for a live image.
+
+    A staged squashfs payload is preferred. When the image is staged by
+    reference and its repository is served over HTTP, the original ISO is
+    fetched instead of being duplicated into the content store.
+
+    Args:
+        record: Media record backing the entry.
+        target: Deployment target.
+        options: Renderer options, carrying the ISO repository mapping.
+
+    Returns:
+        A kernel argument, or an empty string when no source is available.
+    """
     state = record.targets.get(target)
-    if state is None or not state.payloads:
+    if state is None:
         return ""
-    squashfs = state.payloads.get("squashfs")
-    if not squashfs:
+    squashfs = state.payloads.get("squashfs") if state.payloads else None
+    if squashfs:
+        if target == "usb":
+            return "findiso=$isofile"
+        if options is None:
+            return ""
+        return f"fetch={options.http_url()}/{state.path.strip('/')}/{squashfs}"
+    if target != "pxe" or options is None or not options.iso_base_url or not options.iso_mount:
         return ""
-    if target == "usb":
-        return "findiso=$isofile"
-    if options is None:
+    source = state.source_iso
+    if not source:
         return ""
-    return f"fetch={options.http_url()}/{state.path.strip('/')}/{squashfs}"
+    try:
+        relative = Path(source).resolve().relative_to(Path(options.iso_mount).resolve())
+    except ValueError:
+        return ""
+    return f"fetch={options.iso_base_url.rstrip('/')}/{relative.as_posix()}"

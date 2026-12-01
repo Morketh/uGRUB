@@ -24,3 +24,14 @@ timeout = 10
 [usb]
 mount_root = "/mnt/ugrub"
 label = "MULTIBOOT"
+
+[sources]
+# Read-only ISO repository, for example an NFS mount holding the original
+# images. PXE staging never copies these files into the content store: it
+# extracts kernel and initrd only and records the source path in the manifest.
+#
+# When both keys are set, live media entries point at the original ISO over
+# HTTP (fetch=URL), which requires the HTTP container to serve `mount` at
+# `http_prefix`. Leave both empty when the installer fetches from a mirror.
+mount = ""
+http_prefix = ""

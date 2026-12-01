@@ -108,6 +108,7 @@ class MediaWorkspace(Vertical):
             "",
             f"USB           {view.target('usb').status}  {view.target('usb').detail}",
             f"PXE           {view.target('pxe').status}  {view.target('pxe').detail}",
+            f"PXE staging   {view.pxe_iso_mode}" + (f"  source {view.source_iso}" if view.source_iso else ""),
         ]
         lines.extend(f"note          {note}" for note in view.notes)
         self.query_one("#media-detail", Static).update("\n".join(lines))

@@ -9,6 +9,7 @@ from pathlib import Path
 from provisioning.errors import ValidationError
 
 TARGETS = ("usb", "pxe")
+ISO_MODES = ("copy", "reference")
 REQUIRED_TEXT_FIELDS = ("media_id", "name", "category", "family", "distro", "version", "arch", "handler", "iso_filename")
 
 
@@ -47,16 +48,21 @@ class TargetState:
     """Staging state for one deployment target.
 
     Attributes:
-        staged: Whether the media is staged for this target.
+        staged: Whether the deployable artifacts for this target exist.
         path: Relative path of the staged directory inside the workspace.
         payloads: Mapping of payload role to path relative to the staged directory.
         menu_entries: Number of menu entries generated for this target.
+        iso_mode: ``copy`` when the ISO lives in the workspace, ``reference``
+            when only the payloads are stored and the source stays outside.
+        source_iso: Absolute path of the source ISO for reference-backed media.
     """
 
     staged: bool = False
     path: str = ""
     payloads: dict[str, str] = field(default_factory=dict)
     menu_entries: int = 0
+    iso_mode: str = "copy"
+    source_iso: str = ""
 
     def validate(self, target: str) -> list[str]:
         """Return problems with this target state."""
@@ -71,6 +77,15 @@ class TargetState:
         for role, payload in self.payloads.items():
             if Path(payload).is_absolute() or ".." in Path(payload).parts:
                 problems.append(f"{target}: payload {role!r} escapes the media directory: {payload}")
+        if self.iso_mode not in ISO_MODES:
+            problems.append(f"{target}: unknown iso_mode {self.iso_mode!r}; expected one of {', '.join(ISO_MODES)}")
+        if self.iso_mode == "reference":
+            if not self.source_iso:
+                problems.append(f"{target}: reference-backed media needs a source_iso path")
+            elif not Path(self.source_iso).is_absolute():
+                problems.append(f"{target}: source_iso must be an absolute path, got {self.source_iso}")
+        elif self.source_iso and not Path(self.source_iso).is_absolute():
+            problems.append(f"{target}: source_iso must be an absolute path, got {self.source_iso}")
         return problems
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,9 @@ def grub_options(
         Renderer options.
     """
     settings = app.settings
+    iso_base_url = ""
+    if settings.sources_mount and settings.sources_http_prefix:
+        iso_base_url = f"http://{settings.http_base.rstrip('/')}{settings.sources_http_prefix}"
     return GrubOptions(
         theme=theme or settings.theme,
         timeout=timeout if timeout is not None else settings.timeout,
@@ -54,6 +58,8 @@ def grub_options(
         tftp_server=tftp_server or settings.tftp_server,
         media_prefix=settings.media_prefix,
         preseed_prefix=settings.preseed_prefix,
+        iso_base_url=iso_base_url,
+        iso_mount=settings.sources_mount,
     )
 
 
@@ -134,7 +140,44 @@ class MenuService:
             )
         if firmware is not None:
             plan.artifacts = [item for item in plan.artifacts if f"/{firmware}/" in item.relative_path]
+        if target == "pxe":
+            plan.warnings.extend(self._reference_warnings(options))
         return plan
+
+    def _reference_warnings(self, options: GrubOptions) -> list[str]:
+        """Return warnings for PXE media that keep their ISO outside the store.
+
+        Args:
+            options: Renderer options carrying the source repository mapping.
+
+        Returns:
+            Operator-facing warnings; never errors, because the menu itself is
+            still valid, but the installer source may not be reachable.
+        """
+        warnings: list[str] = []
+        for record in self.app.manifest.records.values():
+            state = record.targets.get("pxe")
+            if state is None or not state.staged or state.iso_mode != "reference":
+                continue
+            source = Path(state.source_iso)
+            if not source.is_file():
+                warnings.append(f"{record.media_id}: source ISO is missing ({state.source_iso}); the menu will fail to boot")
+                continue
+            if not os.access(source, os.R_OK):
+                warnings.append(f"{record.media_id}: source ISO is not readable ({state.source_iso})")
+            if record.handler in {"debian_live", "casper_live"} and "squashfs" not in state.payloads:
+                if options.iso_base_url:
+                    warnings.append(
+                        f"{record.media_id}: live root is fetched from the original ISO over HTTP; the client must reach {options.iso_base_url} at boot"
+                    )
+                else:
+                    warnings.append(
+                        f"{record.media_id}: live root is not served (configure [sources] mount and http_prefix, "
+                        "or stage with --with-live-root); the live boot will fail"
+                    )
+            if record.handler == "debian_installer":
+                warnings.append(f"{record.media_id}: boots from kernel and initrd only; installer packages come from the mirror in the preseed")
+        return warnings
 
     def view(self, target: str, options: GrubOptions, *, device: str = "") -> DeploymentPlanView:
         """Build a plan and convert it to an API view."""
@@ -217,8 +260,11 @@ class MenuService:
         storage = 0
         for record in self.app.manifest.records.values():
             state = record.targets.get(target)
-            if state is not None and state.staged:
-                storage += record.iso_size
+            if state is None or not state.staged:
+                continue
+            if state.iso_mode == "reference":
+                continue
+            storage += record.iso_size
         return {"storage_bytes": storage, "http_base": options.http_base if target == "pxe" else ""}
 
     def options_with_uuid(self, options: GrubOptions, uuid: str) -> GrubOptions:

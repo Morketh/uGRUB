@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import socket
 from dataclasses import dataclass
 from pathlib import Path
@@ -263,6 +264,24 @@ class PxeService:
                 "media-paths", "PXE media paths exist", "pass" if not media_problems else "fail", "; ".join(media_problems) or "all staged paths exist"
             )
         )
+
+        source_problems: list[str] = []
+        reference_count = 0
+        for record in self.app.manifest.records.values():
+            state = record.targets.get("pxe")
+            if state is None or not state.staged or state.iso_mode != "reference":
+                continue
+            reference_count += 1
+            source = Path(state.source_iso)
+            if not source.is_file():
+                source_problems.append(f"{record.media_id}: source ISO missing ({state.source_iso})")
+            elif not os.access(source, os.R_OK):
+                source_problems.append(f"{record.media_id}: source ISO not readable ({state.source_iso})")
+        if reference_count == 0:
+            checks.append(DiagnosticCheck("iso-sources", "Referenced source ISOs readable", "skip", "no PXE media is staged by reference"))
+        else:
+            detail = "; ".join(source_problems) or f"{reference_count} source ISO reference(s) readable"
+            checks.append(DiagnosticCheck("iso-sources", "Referenced source ISOs readable", "fail" if source_problems else "pass", detail))
 
         checks.append(
             DiagnosticCheck("dhcp-options", "Upstream DHCP options 66/67", "skip", "cannot be observed without a DHCP lease capture; verify on the router")

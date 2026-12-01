@@ -470,6 +470,16 @@ The console never starts, stops or reconfigures a service, and it cannot format
 a device without the same identity-derived token and revalidation the CLI
 requires.
 
+### Storage model
+
+USB copies complete ISOs onto the stick. PXE does not copy them at all: the
+original images stay on their repository (a read-only NFS mount in the intended
+deployment), and the content store keeps only the manifest, the extracted
+kernel/initrd and the generated configuration. A Debian netinst therefore costs
+about 35 MB instead of 790 MB. Point PXE at the repository with `[sources]` in
+`config/pxe.toml`; see `docs/pxe-staging.md` for the layout, the installer
+source requirements (Debian mirror versus live-media fetch) and the limits.
+
 ### Menu model
 
 Menus are generated from the media manifest, not from directory names:

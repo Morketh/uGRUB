@@ -154,6 +154,8 @@ class MediaView:
         notes: Detection notes.
         usb_path: Staged path for USB, empty when not staged.
         pxe_path: Staged path for PXE, empty when not staged.
+        pxe_iso_mode: ``copy`` or ``reference`` for the PXE target.
+        source_iso: Source ISO path recorded for reference-backed PXE media.
     """
 
     media_id: str
@@ -174,6 +176,13 @@ class MediaView:
     notes: tuple[str, ...] = ()
     usb_path: str = ""
     pxe_path: str = ""
+    pxe_iso_mode: str = "copy"
+    source_iso: str = ""
+
+    @property
+    def pxe_is_reference(self) -> bool:
+        """Return whether PXE staging keeps the ISO outside the content store."""
+        return self.pxe_iso_mode == "reference"
 
     def target(self, name: str) -> TargetStatus:
         """Return the status for a deployment target."""

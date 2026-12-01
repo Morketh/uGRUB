@@ -35,6 +35,8 @@ class StageRequest:
         payloads: Mapping of payload role to path inside the ISO9660 tree.
         dry_run: Plan the copy without touching the filesystem.
         overwrite: Replace an existing staged copy.
+        reference: Keep the ISO where it is and store only the extracted
+            payloads plus a reference to the source path.
     """
 
     iso_path: Path
@@ -46,6 +48,7 @@ class StageRequest:
     payloads: dict[str, str] = field(default_factory=dict)
     dry_run: bool = False
     overwrite: bool = False
+    reference: bool = False
 
 
 @dataclass
@@ -54,19 +57,23 @@ class StageResult:
 
     Attributes:
         staged_dir: Directory holding the staged media.
-        iso_destination: Copied ISO path.
-        sha256: Checksum of the staged ISO.
+        iso_destination: Copied ISO path, ``None`` for reference-backed media.
+        sha256: Checksum of the source ISO.
         payload_paths: Mapping of payload role to staged path relative to ``staged_dir``.
         dry_run: Whether the operation was a plan only.
-        bytes_written: Bytes copied, zero for a dry run.
+        bytes_written: Bytes copied, zero for a dry run or a reference.
+        iso_mode: ``copy`` or ``reference``.
+        source_iso: Absolute source path for reference-backed media.
     """
 
     staged_dir: Path
-    iso_destination: Path
+    iso_destination: Path | None
     sha256: str
     payload_paths: dict[str, str]
     dry_run: bool
     bytes_written: int
+    iso_mode: str = "copy"
+    source_iso: str = ""
 
 
 def stage_media(workspace: Workspace, request: StageRequest) -> StageResult:
@@ -87,6 +94,8 @@ def stage_media(workspace: Workspace, request: StageRequest) -> StageResult:
     iso_path = Path(request.iso_path)
     if not iso_path.is_file():
         raise ValidationError(f"source ISO not found: {iso_path}")
+    if request.reference and not os.access(iso_path, os.R_OK):
+        raise ValidationError(f"source ISO is not readable: {iso_path}")
     _reject_unsafe_segment(request.category, "category")
     _reject_unsafe_segment(request.family, "family")
     _reject_unsafe_segment(request.slug, "slug")
@@ -96,24 +105,54 @@ def stage_media(workspace: Workspace, request: StageRequest) -> StageResult:
     destination = staged_dir / iso_path.name
     payload_root = staged_dir / "payload"
 
-    sha256 = request.expected_sha256 or _sha256(iso_path, request.dry_run)
+    # The copy path checksums while copying and reference staging checksums its
+    # own source, so only a dry run needs an eager value here.
+    sha256 = ""
+    if request.dry_run:
+        sha256 = request.expected_sha256
     payload_rel = {role: Path("payload") / Path(path).name for role, path in request.payloads.items()}
 
     if request.dry_run:
-        LOG.info("dry run: would stage media", extra={"iso": str(iso_path), "destination": str(destination), "target": request.target})
+        LOG.info(
+            "dry run: would stage media",
+            extra={"iso": str(iso_path), "destination": str(destination), "target": request.target, "reference": request.reference},
+        )
         return StageResult(
             staged_dir=staged_dir,
-            iso_destination=destination,
+            iso_destination=None if request.reference else destination,
             sha256=sha256,
             payload_paths={role: str(path) for role, path in payload_rel.items()},
             dry_run=True,
             bytes_written=0,
+            iso_mode="reference" if request.reference else "copy",
+            source_iso=str(iso_path) if request.reference else "",
         )
 
     if staged_dir.exists() and any(staged_dir.iterdir()) and not request.overwrite:
         raise DuplicateMediaError(f"media already staged at {staged_dir}; pass --overwrite to replace it")
 
     staged_dir.mkdir(parents=True, exist_ok=True)
+    if request.reference:
+        checksum = _sha256(iso_path, False)
+        if request.expected_sha256 and checksum != request.expected_sha256.lower():
+            raise ValidationError(f"checksum mismatch for {iso_path.name}: expected {request.expected_sha256}, got {checksum}")
+        payload_root.mkdir(parents=True, exist_ok=True)
+        staged_paths = _extract_payloads(iso_path, payload_root, request.payloads)
+        LOG.info(
+            "staged media by reference",
+            extra={"iso": str(iso_path), "target": request.target, "sha256": checksum, "payloads": len(staged_paths)},
+        )
+        return StageResult(
+            staged_dir=staged_dir,
+            iso_destination=None,
+            sha256=checksum,
+            payload_paths={role: str(path) for role, path in staged_paths.items()},
+            dry_run=False,
+            bytes_written=0,
+            iso_mode="reference",
+            source_iso=str(iso_path),
+        )
+
     partial = destination.with_suffix(destination.suffix + ".part")
     payload_root.mkdir(parents=True, exist_ok=True)
     try:

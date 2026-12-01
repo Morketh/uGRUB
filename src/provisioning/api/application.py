@@ -38,6 +38,8 @@ class PxeSettings:
         label: Default USB filesystem label.
         media_prefix: HTTP path prefix for staged media.
         preseed_prefix: HTTP path prefix for preseed files.
+        sources_mount: Read-only ISO repository path, empty when unset.
+        sources_http_prefix: HTTP path the source repository is served on.
     """
 
     http_base: str = DEFAULT_HTTP_BASE
@@ -51,6 +53,8 @@ class PxeSettings:
     label: str = "MULTIBOOT"
     media_prefix: str = "/media"
     preseed_prefix: str = "/preseed"
+    sources_mount: str = ""
+    sources_http_prefix: str = ""
 
 
 def load_pxe_settings(repository: Path) -> PxeSettings:
@@ -92,6 +96,8 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
             label=str(usb.get("label", "MULTIBOOT")),
             media_prefix=str(http.get("media_prefix", "/media")),
             preseed_prefix=str(http.get("preseed_prefix", "/preseed")),
+            sources_mount=str(data.get("sources", {}).get("mount", "")),
+            sources_http_prefix=str(data.get("sources", {}).get("http_prefix", "")),
         )
     except (TypeError, ValueError) as exc:
         raise ValidationError(f"invalid value in {path}: {exc}") from exc

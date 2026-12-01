@@ -78,6 +78,13 @@ provisioning/
 `targets` is deliberately per-target: media can be staged for USB while absent
 from PXE, and the menu generators only read their own target.
 
+## PXE keeps ISOs on the repository
+
+PXE media is staged by reference: the manifest records `iso_mode: "reference"`
+plus an absolute `source_iso`, and only the kernel/initrd payloads are written
+here. Do not expect `.iso` files under `media/pxe/`; USB media is the only
+target that stores complete images. See `docs/pxe-staging.md`.
+
 ## Staging rules
 
 1. Inspect before staging: `ugrpc provision inspect --iso <file>`.

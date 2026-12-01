@@ -223,9 +223,12 @@ class MediaService:
             )
         if "usb" in targets and not metadata.usb:
             raise ValidationError(f"{Path(iso_path).name}: media has no removable-media boot payload")
-        if "pxe" in targets and metadata.handler in {"debian_live", "casper_live"} and "squashfs" not in inspection.payloads:
+        needs_live_root = "pxe" in targets and metadata.handler in {"debian_live", "casper_live"} and "squashfs" not in inspection.payloads
+        if needs_live_root and not self._iso_is_served(Path(iso_path).resolve()):
             raise ValidationError(
-                f"{Path(iso_path).name}: live media needs its root filesystem over the network; extract it with --with-live-root (API: with_live_root)"
+                f"{Path(iso_path).name}: live media needs its root filesystem over the network; "
+                "extract it with --with-live-root (API: with_live_root), or publish the ISO repository "
+                "with [sources] mount and http_prefix in config/pxe.toml"
             )
 
         media_id = media_identifier(metadata)
@@ -261,11 +264,15 @@ class MediaService:
         )
 
         staged_paths: dict[str, str] = {}
+        source_path = Path(iso_path).resolve()
         for target in targets:
+            # PXE keeps the ISO where it lives and stores only the payloads;
+            # USB needs the complete image on the removable media.
+            reference = target == "pxe"
             result = stage_media(
                 self.workspace,
                 StageRequest(
-                    iso_path=Path(iso_path),
+                    iso_path=source_path,
                     target=target,
                     category=metadata.category,
                     family=metadata.family,
@@ -273,6 +280,7 @@ class MediaService:
                     payloads=inspection.payloads,
                     dry_run=dry_run,
                     overwrite=overwrite,
+                    reference=reference,
                 ),
             )
             record.sha256 = record.sha256 or result.sha256
@@ -280,6 +288,8 @@ class MediaService:
                 staged=not dry_run,
                 path=deployment_path(target, metadata.category, metadata.family, media_id),
                 payloads={role: str(path) for role, path in result.payload_paths.items()},
+                iso_mode=result.iso_mode,
+                source_iso=result.source_iso,
             )
             staged_paths[target] = str(result.staged_dir)
 
@@ -292,6 +302,24 @@ class MediaService:
         self.app.manifest.add(record)
         self.app.save_manifest()
         return AddMediaResult(media_id=media_id, targets=tuple(targets), staged_paths=staged_paths, sha256=record.sha256, dry_run=False)
+
+    def _iso_is_served(self, source: Path) -> bool:
+        """Return whether a source ISO can be fetched from the configured repository.
+
+        Args:
+            source: Absolute source ISO path.
+
+        Returns:
+            True when ``[sources]`` is configured and the ISO lives inside it.
+        """
+        settings = self.app.settings
+        if not settings.sources_mount or not settings.sources_http_prefix:
+            return False
+        try:
+            source.relative_to(Path(settings.sources_mount).resolve())
+        except ValueError:
+            return False
+        return True
 
     def remove(self, media_id: str, targets: tuple[str, ...], *, dry_run: bool = False) -> list[str]:
         """Remove staged media for the given targets.
@@ -344,10 +372,11 @@ class MediaService:
         for record in self.app.manifest.records.values():
             for target in targets:
                 state = record.targets.get(target, TargetState())
-                if target == "usb" and state.staged:
-                    total += record.iso_size
-                if target == "pxe" and state.staged:
-                    total += record.iso_size
+                if not state.staged:
+                    continue
+                if state.iso_mode == "reference":
+                    continue
+                total += record.iso_size
         return total
 
     def _view(self, record: MediaRecord) -> MediaView:
@@ -384,6 +413,8 @@ class MediaService:
             notes=tuple(record.notes),
             usb_path=record.targets.get("usb", TargetState()).path,
             pxe_path=record.targets.get("pxe", TargetState()).path,
+            pxe_iso_mode=record.targets.get("pxe", TargetState()).iso_mode,
+            source_iso=record.targets.get("pxe", TargetState()).source_iso,
         )
 
     def _handler_for(self, iso_path: Path) -> str:
