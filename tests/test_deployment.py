@@ -217,9 +217,11 @@ def test_pxe_chainload_config_brings_the_network_up(workspace: Workspace, debian
     text = chainload.content or ""
     assert "insmod net" in text
     assert "insmod efinet" in text
-    assert "net_bootp" not in text
     assert "configfile (http," in text
     assert "/grub/uefi/grub.cfg" in text
+    # UEFI inherits the firmware lease; only the BIOS branch runs DHCP itself.
+    efi_branch = text.split('if [ "$grub_platform" = "efi" ]; then', 1)[1].split("else", 1)[0]
+    assert "net_bootp" not in efi_branch
 
 
 def test_pxe_plan_detects_missing_media_in_http_root(
@@ -297,4 +299,6 @@ def test_tftp_chainload_selects_a_menu_per_firmware(workspace: Workspace, debian
     assert "/grub/uefi/grub.cfg" in text
     assert "insmod pxe" in text
     assert "/grub/bios/grub.cfg" in text
-    assert "net_bootp" not in text
+    efi_branch, bios_branch = text.split('if [ "$grub_platform" = "efi" ]; then', 1)[1].split("else", 1)
+    assert "net_bootp" not in efi_branch
+    assert "net_bootp" in bios_branch

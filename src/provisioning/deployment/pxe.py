@@ -328,10 +328,11 @@ def _bootloader_config(options: GrubOptions) -> str:
     in ``grub_platform``, so the loader picks the driver and the menu path for
     UEFI (``efi``) or legacy BIOS (``pc``).
 
-    Neither branch runs ``net_bootp``: UEFI's ``efinet`` inherits the lease the
-    firmware obtained during PXE, and the BIOS ``pxe`` driver reads the lease
-    cached by the option ROM. A second DHCP exchange from GRUB is refused by
-    servers that ignore non-PXEClient requests.
+    UEFI needs no ``net_bootp``: ``efinet`` inherits the lease the firmware
+    obtained during PXE. Legacy BIOS does: the ``pxe`` driver starts without an
+    address on firmware whose option ROM does not expose its cached lease, and
+    GRUB then stalls looking for its configuration over an unconfigured
+    interface.
     """
     root = options.http_root()
     return "".join(
@@ -349,6 +350,7 @@ def _bootloader_config(options: GrubOptions) -> str:
             "  insmod pxe\n",
             "  insmod tftp\n",
             "  insmod http\n",
+            "  net_bootp\n",
             f"  set root={root}\n",
             f"  configfile {root}/grub/bios/grub.cfg\n",
             "fi\n",
