@@ -253,7 +253,11 @@ def _applicable_profiles(record: MediaRecord, registry: ProfileRegistry) -> list
 def _normal_args(record: MediaRecord, target: str) -> tuple[str, ...]:
     """Return kernel arguments for a normal install entry."""
     if record.handler == "debian_installer":
-        return ("priority=critical",)
+        # {payload:root} becomes fetch=<served ISO> on PXE when the repository is
+        # served, which gives the installer a media source; otherwise d-i has
+        # neither a CD nor a source and stops at "cannot find the installation
+        # media" before it can apply the preseed.
+        return ("priority=critical", "{payload:root}")
     if record.handler in {"debian_live", "casper_live"}:
         return ("boot=live", "components", "quiet", "splash", "noeject", "{payload:root}")
     if record.handler == "freebsd_installer":
@@ -266,6 +270,7 @@ def _unattended_args(record: MediaRecord, profile: Profile, target: str) -> tupl
     base = ["auto=true", "priority=critical"]
     if record.handler == "debian_installer":
         base.append("interface=auto")
+        base.append("{payload:root}")
     target_hint = "preseed/url=" if target == "pxe" else "preseed/file="
     base.append(f"{target_hint}{{preseed:{profile.id}}}")
     return tuple(base)

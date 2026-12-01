@@ -310,16 +310,24 @@ def test_pxe_backend_never_requires_a_staged_iso(repo_root: Path, tmp_path: Path
     assert written
 
 
-def test_debian_pxe_boot_depends_on_the_mirror_not_the_iso(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
-    """Debian netinst over PXE installs from a mirror; the ISO is only a payload source."""
+def test_debian_pxe_boot_fetches_the_served_iso_when_available(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
+    """A netinst booted over PXE needs a media source; the served ISO is it."""
     app = ProvisioningApplication(repo_root, tmp_path / "state")
-    MediaService(app).add(debian_iso, ("pxe",))
-    service = MenuService(app)
-    text = service.preview("pxe", "uefi", grub_options(app))
+    from provisioning.api.application import PxeSettings
+
+    served = PxeSettings(sources_mount=str(debian_iso.parent), sources_http_prefix="/iso")
+    original = type(app).settings
+    type(app).settings = property(lambda self: served)
+    try:
+        MediaService(app).add(debian_iso, ("pxe",))
+        service = MenuService(app)
+        text = service.preview("pxe", "uefi", grub_options(app))
+    finally:
+        type(app).settings = original
     debian_lines = [line for line in text.splitlines() if "linux (http" in line and "/payload/vmlinuz" in line]
     assert debian_lines
     for line in debian_lines:
-        assert "fetch=" not in line
+        assert f"fetch=http://192.168.2.104:8080/iso/{debian_iso.name}" in line
         assert "iso-scan" not in line
     preseed = service.profiles.preview("collective-server").preseed
     assert "mirror/http/hostname string deb.debian.org" in preseed
