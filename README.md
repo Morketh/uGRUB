@@ -453,6 +453,34 @@ formatting, never from a guess.
 See `docs/usb-provisioning.md` for the safety gate table, the failure report
 format and the manual hardware validation procedure (not yet performed).
 
+### Three interfaces, one control plane
+
+```
+              ProvisioningApplication  (src/provisioning/api)
+                          |
+        +-----------------+------------------+
+        |                 |                  |
+      ugrpc            ugrpc tui         import provisioning.api
+      (CLI)          (Textual console)     (automation)
+```
+
+* **CLI** — `ugrpc provision ...`, fully usable headless.
+* **Console** — `ugrpc tui [--workspace usb|pxe|...]`, a Textual application
+  with dashboard, media library, profiles, USB and PXE workspaces, operation
+  history and settings. Textual is optional: `pdm install -G tui`, or
+  `pip install 'ugrub-provisioning[tui]'`. Without it the command exits 1 with
+  the install hint and nothing else breaks.
+* **Automation API** — `from provisioning.api import ProvisioningApplication`,
+  typed services and dataclass results for scripts and external tools.
+
+All three call the same services, so a plan produced by the API is the plan the
+CLI prints and the console previews, and USB safety gates live below every
+interface. See `docs/tui.md` and `docs/api.md`.
+
+The console never starts, stops or reconfigures a service, and it cannot format
+a device without the same identity-derived token and revalidation the CLI
+requires.
+
 ### Menu model
 
 Menus are generated from the media manifest, not from directory names:
