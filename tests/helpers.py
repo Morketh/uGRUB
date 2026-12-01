@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from provisioning.cli import _deployment_path, _media_id, _payload_map
+from provisioning.api.media import deployment_path, media_identifier, payload_map
 from provisioning.media.detect import ClassificationRules, classify
 from provisioning.media.inspect import inspect_iso
 from provisioning.media.manifest import BootCapabilities, MediaRecord, TargetState
@@ -48,8 +48,8 @@ def ingest(
     """
     image = inspect_iso(iso)
     metadata = classify(image, rules)
-    payloads = _payload_map(image, metadata.handler, metadata.family, with_live_root)
-    media_id = _media_id(metadata)
+    payloads = payload_map(image, metadata.handler, metadata.family, with_live_root)
+    media_id = media_identifier(metadata)
     profiles = [profile.id for profile in registry.for_family(metadata.family)]
     record = MediaRecord(
         media_id=media_id,
@@ -90,7 +90,7 @@ def ingest(
         record.sha256 = result.sha256
         record.targets[target] = TargetState(
             staged=True,
-            path=_deployment_path(target, metadata.category, metadata.family, media_id),
+            path=deployment_path(target, metadata.category, metadata.family, media_id),
             payloads={role: str(path) for role, path in result.payload_paths.items()},
         )
     return record
