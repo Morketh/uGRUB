@@ -1,0 +1,17 @@
+# Menu categories shown at the top level of every generated GRUB menu.
+# Extend by adding a table; ordering is taken from `order`.
+
+[categories.production]
+label = "Production"
+order = 10
+description = "General purpose operating system install media."
+
+[categories.security]
+label = "Security"
+order = 20
+description = "Offensive and defensive security distributions."
+
+[categories.diagnostics]
+label = "Diagnostics and Recovery"
+order = 30
+description = "Hardware diagnostics, rescue and recovery environments."

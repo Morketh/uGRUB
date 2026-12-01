@@ -1,0 +1,185 @@
+"""Shared fixtures.
+
+Media fixtures are real ISO9660 images built on disk with pycdlib: tests exercise
+the same code path as production inspection instead of mocking the filesystem.
+"""
+
+from __future__ import annotations
+
+import io
+import sys
+from pathlib import Path
+
+import pycdlib
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+from provisioning.media.detect import ClassificationRules  # noqa: E402
+from provisioning.profiles.load import ProfileRegistry  # noqa: E402
+from provisioning.workspace import Workspace  # noqa: E402
+
+
+def build_iso(path: Path, volume_id: str, files: dict[str, bytes]) -> Path:
+    """Create a real ISO9660 image with the given volume id and files.
+
+    Joliet names are used so the on-disk tree keeps the original case; the
+    control plane prefers Rock Ridge, then Joliet, which matches how real
+    distribution images are authored.
+
+    Args:
+        path: Destination image path.
+        volume_id: ISO9660 volume identifier.
+        files: Mapping of POSIX path to file content.
+
+    Returns:
+        The image path.
+    """
+    iso = pycdlib.PyCdlib()
+    iso.new(interchange_level=3, rock_ridge="1.09", vol_ident=volume_id[:32])
+    directories: dict[str, str] = {"/": ""}
+    for index, (name, content) in enumerate(sorted(files.items())):
+        parts = name.strip("/").split("/")
+        accumulated = ""
+        parent_iso = ""
+        for depth, part in enumerate(parts[:-1]):
+            accumulated += "/" + part
+            if accumulated not in directories:
+                iso_dir = f"{parent_iso}/D{index:03d}{depth:02d}"
+                iso.add_directory(iso_path=iso_dir, rr_name=part)
+                directories[accumulated] = iso_dir
+            parent_iso = directories[accumulated]
+        buffer = io.BytesIO(content)
+        iso.add_fp(buffer, len(content), iso_path=f"{parent_iso}/F{index:03d}.BIN", rr_name=parts[-1])
+    iso.write(str(path))
+    iso.close()
+    return path
+
+
+@pytest.fixture(scope="session")
+def media_dir(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Directory holding every generated ISO fixture."""
+    return tmp_path_factory.mktemp("media")
+
+
+@pytest.fixture(scope="session")
+def debian_iso(media_dir: Path) -> Path:
+    """Debian netinst layout with a Debian volume identifier."""
+    return build_iso(
+        media_dir / "debian-13.3.0-amd64-netinst.iso",
+        "Debian 13.3.0 amd64 n",
+        {
+            "install.amd/vmlinuz": b"kernel",
+            "install.amd/initrd.gz": b"initrd",
+            ".disk/info": b'Debian GNU/Linux 13.3.0 "Trixie" - Official amd64 NETINST\n',
+            "efi/boot/bootx64.efi": b"efi",
+            "isolinux/isolinux.bin": b"bios",
+            "boot/grub/grub.cfg": b"set timeout=0\n",
+        },
+    )
+
+
+@pytest.fixture(scope="session")
+def kali_iso(media_dir: Path) -> Path:
+    """Kali live layout."""
+    return build_iso(
+        media_dir / "kali-linux-2025.2-live-everything-amd64.iso",
+        "Kali Live",
+        {
+            "live/vmlinuz": b"kernel",
+            "live/initrd.img": b"initrd",
+            "live/filesystem.squashfs": b"squashfs",
+            "efi/boot/bootx64.efi": b"efi",
+        },
+    )
+
+
+@pytest.fixture(scope="session")
+def ubuntu_iso(media_dir: Path) -> Path:
+    """Ubuntu casper layout, detected through the volume identifier."""
+    return build_iso(
+        media_dir / "ubuntu-24.04-desktop-amd64.iso",
+        "Ubuntu 24.04 LTS amd64",
+        {
+            "casper/vmlinuz": b"kernel",
+            "casper/initrd": b"initrd",
+            "efi/boot/bootx64.efi": b"efi",
+            "isolinux/isolinux.bin": b"bios",
+        },
+    )
+
+
+@pytest.fixture(scope="session")
+def rhel_iso(media_dir: Path) -> Path:
+    """RHEL install layout."""
+    return build_iso(
+        media_dir / "rhel-9.5-x86_64-dvd.iso",
+        "RHEL-9-5-0-BaseOS-x86_64",
+        {
+            "images/pxeboot/vmlinuz": b"kernel",
+            "images/pxeboot/initrd.img": b"initrd",
+            ".treeinfo": b"[general]\nname = Red Hat Enterprise Linux\nversion = 9.5\narch = x86_64\n",
+            "efi/boot/bootx64.efi": b"efi",
+        },
+    )
+
+
+@pytest.fixture(scope="session")
+def windows_iso(media_dir: Path) -> Path:
+    """Windows setup layout: no kernel in the ISO9660 tree."""
+    return build_iso(
+        media_dir / "Win11_24H2_English_x64.iso",
+        "WINDOWS 11",
+        {
+            "sources/boot.wim": b"wim",
+            "bootmgr": b"bootmgr",
+            "efi/boot/bootx64.efi": b"efi",
+        },
+    )
+
+
+@pytest.fixture(scope="session")
+def freebsd_iso(media_dir: Path) -> Path:
+    """FreeBSD install layout."""
+    return build_iso(
+        media_dir / "FreeBSD-14.1-RELEASE-amd64-disc1.iso",
+        "FreeBSD-14.1-RELEASE-amd64",
+        {
+            "boot/kernel/kernel": b"kernel",
+            "boot/mfsroot.gz": b"mfsroot",
+            "efi/boot/bootx64.efi": b"efi",
+        },
+    )
+
+
+@pytest.fixture(scope="session")
+def unknown_iso(media_dir: Path) -> Path:
+    """Media that matches no classification rule."""
+    return build_iso(media_dir / "mystery-1.0.iso", "MYSTERY DISK", {"README.TXT": b"hello"})
+
+
+@pytest.fixture(scope="session")
+def rules() -> ClassificationRules:
+    """Classification rules from the repository configuration."""
+    return ClassificationRules.load(REPO_ROOT / "config")
+
+
+@pytest.fixture(scope="session")
+def registry() -> ProfileRegistry:
+    """Profile registry from the repository configuration."""
+    return ProfileRegistry.load(REPO_ROOT)
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Workspace:
+    """Fresh workspace rooted in a temporary directory."""
+    space = Workspace(root=tmp_path / "state")
+    space.ensure()
+    return space
+
+
+@pytest.fixture
+def repo_root() -> Path:
+    """Repository root containing configuration and profiles."""
+    return REPO_ROOT

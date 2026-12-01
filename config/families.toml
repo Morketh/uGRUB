@@ -1,0 +1,110 @@
+# OS family and distribution classification rules.
+#
+# Detection order is: explicit CLI override, ISO volume identifier, distribution
+# metadata files, known filesystem layout. Anything that matches no rule is
+# reported as `unknown` and must be classified with --family/--category.
+
+[families.debian]
+label = "Debian"
+description = "Debian and Debian derivatives."
+id_like = ["debian", "ubuntu"]
+
+[families.rhel]
+label = "RHEL"
+description = "Red Hat Enterprise Linux and rebuilds."
+id_like = ["rhel", "fedora", "centos", "rocky", "almalinux"]
+
+[families.windows]
+label = "Windows"
+description = "Microsoft Windows install media."
+
+[families.freebsd]
+label = "FreeBSD"
+description = "FreeBSD and BSD systems."
+
+[families.utility]
+label = "Utility"
+description = "Diagnostics, rescue and recovery tools."
+
+[families.unknown]
+label = "Unknown"
+description = "Media that could not be classified; explicit override required."
+
+# Distribution rules. `volume` patterns match the ISO9660 volume identifier
+# case-insensitively. `markers` are paths that must exist in the image.
+[distros.debian]
+family = "debian"
+category = "production"
+label = "Debian"
+volume = ["^debian"]
+markers = ["install.amd/vmlinuz"]
+
+[distros.ubuntu]
+family = "debian"
+category = "production"
+label = "Ubuntu"
+volume = ["^ubuntu"]
+markers = ["casper/vmlinuz"]
+
+[distros.kali]
+family = "debian"
+category = "security"
+label = "Kali"
+volume = ["^kali"]
+markers = ["live/filesystem.squashfs"]
+
+[distros.pika]
+family = "debian"
+category = "production"
+label = "PikaOS"
+volume = ["^psc", "^pika"]
+markers = []
+
+[distros.rhel]
+family = "rhel"
+category = "production"
+label = "RHEL"
+volume = ["^rhel", "^red hat"]
+markers = ["images/pxeboot/vmlinuz"]
+
+[distros.rocky]
+family = "rhel"
+category = "production"
+label = "Rocky Linux"
+volume = ["^rocky"]
+markers = []
+
+[distros.almalinux]
+family = "rhel"
+category = "production"
+label = "AlmaLinux"
+volume = ["^almalinux"]
+markers = []
+
+[distros.fedora]
+family = "rhel"
+category = "production"
+label = "Fedora"
+volume = ["^fedora"]
+markers = []
+
+[distros.windows]
+family = "windows"
+category = "production"
+label = "Windows"
+volume = ["^win", "^ccco"]
+markers = ["sources/boot.wim"]
+
+[distros.freebsd]
+family = "freebsd"
+category = "production"
+label = "FreeBSD"
+volume = ["^freebsd"]
+markers = ["boot/kernel/kernel"]
+
+[distros.ubcd]
+family = "utility"
+category = "diagnostics"
+label = "UBCD"
+volume = ["^ubcd", "^ultimate boot"]
+markers = []
