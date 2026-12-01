@@ -13,3 +13,13 @@ preseed = [
     "profiles/debian/trinitycore-bnet.cfg",
 ]
 packages = []
+
+[[profile]]
+id = "server"
+family = "debian"
+label = "Server"
+description = "Debian 13 general purpose server: management tooling, two sudo accounts, no build toolchain."
+preseed = [
+    "profiles/debian/server.cfg",
+]
+packages = []

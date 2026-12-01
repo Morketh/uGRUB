@@ -14,6 +14,13 @@ File format::
 
     [secrets]
     admiral_password_hash = "$6$..."
+
+    [users]
+    zaine = "$6$..."
+
+``[secrets]`` supplies named values for ``{{secret:<name>}}`` tokens; ``[users]``
+maps additional operating system accounts to crypt(3) hashes and is expanded by
+the ``{{accounts}}`` token into ``useradd``/``usermod``/``chpasswd`` commands.
 """
 
 from __future__ import annotations
@@ -27,6 +34,8 @@ from pathlib import Path
 from provisioning.errors import ValidationError
 
 SECRET_TOKEN = re.compile(r"\{\{secret:([a-z0-9][a-z0-9_-]*)\}\}")
+ACCOUNTS_TOKEN = "{{accounts}}"
+USERNAME = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 DEFAULT_FILENAME = ".ugrpc-secrets.toml"
 USER_PATH = Path("~/.config/ugrpc/secrets.toml")
 
@@ -43,7 +52,7 @@ def candidate_paths(repository: Path | None = None) -> list[Path]:
     return paths
 
 
-def load_secrets(repository: Path | None = None) -> dict[str, str]:
+def _load_section(repository: Path | None, section_name: str) -> dict[str, str]:
     """Return the configured secrets, or an empty mapping when no file exists.
 
     Raises:
@@ -56,11 +65,50 @@ def load_secrets(repository: Path | None = None) -> dict[str, str]:
             data = tomllib.loads(path.read_text(encoding="utf-8"))
         except (OSError, tomllib.TOMLDecodeError) as exc:
             raise ValidationError(f"cannot read secrets file {path}: {exc}") from exc
-        section = data.get("secrets", {})
+        section = data.get(section_name, {})
         if not isinstance(section, Mapping):
-            raise ValidationError(f"{path}: [secrets] must be a table")
+            raise ValidationError(f"{path}: [{section_name}] must be a table")
         return {str(key): str(value) for key, value in section.items()}
     return {}
+
+
+def load_secrets(repository: Path | None = None) -> dict[str, str]:
+    """Return the named secrets from the ``[secrets]`` table."""
+    return _load_section(repository, "secrets")
+
+
+def load_users(repository: Path | None = None) -> dict[str, str]:
+    """Return additional OS accounts from the ``[users]`` table (name -> hash)."""
+    users = _load_section(repository, "users")
+    for name in users:
+        if not USERNAME.match(name):
+            raise ValidationError(f"invalid user name in secrets file: {name!r}")
+    return users
+
+
+def accounts_snippet(users: Mapping[str, str], primary: str = "") -> str:
+    """Return the installer commands that create and authorise extra accounts.
+
+    Args:
+        users: Account name to crypt(3) hash.
+        primary: Account the installer itself creates; it is not created twice,
+            but it is still added to the sudo group.
+
+    Returns:
+        A ``;`` joined command list suitable for ``preseed/late_command``, or an
+        empty string when no accounts are configured.
+    """
+    parts: list[str] = []
+    for name in sorted(users):
+        password_hash = users[name]
+        if not password_hash.startswith("$"):
+            raise ValidationError(f"user {name!r} needs a crypt(3) hash in the secrets file")
+        if name != primary:
+            parts.append(f"in-target useradd -m -s /bin/bash {name}")
+        parts.append(f"in-target usermod -aG sudo {name}")
+        if name != primary:
+            parts.append(f"echo '{name}:{password_hash}' | in-target chpasswd -e")
+    return " ; ".join(parts)
 
 
 def resolve(text: str, secrets: Mapping[str, str], *, where: str = "") -> str:

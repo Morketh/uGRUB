@@ -10,7 +10,7 @@ Fragments reference named secrets with a token:
 
 ```
 d-i passwd/user-password-crypted password {{secret:admiral_password_hash}}
-d-i preseed/late_command string echo 'zaine:{{secret:zaine_password_hash}}' | in-target chpasswd -e
+d-i preseed/late_command string {{accounts}}
 ```
 
 The composer substitutes the token from the first file found in this order:
@@ -22,8 +22,16 @@ The composer substitutes the token from the first file found in this order:
 ```toml
 [secrets]
 admiral_password_hash = "$6$..."
-zaine_password_hash = "$6$..."
+
+[users]
+zaine = "$6$..."
 ```
+
+`[users]` maps every additional account to its crypt(3) hash. ``{{accounts}}``
+expands to `useradd -m -s /bin/bash <name>`, `usermod -aG sudo <name>` and a
+`chpasswd -e` line per account; the installer's own account is only added to the
+sudo group, never created twice. Adding a person is therefore a one-line edit of
+that file and a menu rebuild, not a preseed edit.
 
 `.ugrpc-secrets.toml` and `secrets.toml` are git-ignored. A build that cannot
 resolve a token fails with the secret **name** and the question it belongs to;

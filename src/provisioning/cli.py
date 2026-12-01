@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -231,12 +232,34 @@ def cmd_list_profiles(args: argparse.Namespace) -> int:
 
 
 def cmd_add_profile(args: argparse.Namespace) -> int:
-    """Register a profile by appending to the declarative registry."""
+    """Register a profile and rebuild the menus that deploy it.
+
+    The intended workflow is one command: point it at a preseed (with
+    ``--copy-from`` when the file lives outside the checkout), and the registry,
+    the preseed artifacts and the PXE menus are all brought up to date.
+    """
     context = Context.load(args)
     registry_path = context.repo / "config" / "profiles.toml"
     if args.id in context.registry.profiles:
         raise ValidationError(f"profile {args.id} already registered")
-    for relative in [*args.preseed, *args.packages]:
+
+    preseed_entries = list(args.preseed)
+    copy_source: Path | None = None
+    copy_destination: Path | None = None
+    if args.copy_from:
+        copy_source = Path(args.copy_from).expanduser().resolve()
+        if not copy_source.is_file():
+            raise ValidationError(f"preseed not found: {copy_source}")
+        copy_destination = context.repo / "profiles" / _toml(args.family) / f"{_toml(args.id)}.cfg"
+        if copy_destination.exists() and not args.force:
+            raise ValidationError(f"{copy_destination} already exists; pass --force to replace it")
+        preseed_entries.insert(0, copy_destination.relative_to(context.repo).as_posix())
+    copied: Path | None = None
+
+    pending = copy_destination.relative_to(context.repo).as_posix() if copy_destination is not None else ""
+    for relative in [*preseed_entries, *args.packages]:
+        if relative == pending:
+            continue
         if not (context.repo / relative).is_file():
             raise ValidationError(f"fragment not found: {relative}")
 
@@ -248,19 +271,27 @@ def cmd_add_profile(args: argparse.Namespace) -> int:
         f'label = "{_toml(args.label or args.id)}"',
         f'description = "{_toml(args.description or "")}"',
         "preseed = [",
-        *[f'    "{_toml(item)}",' for item in args.preseed],
+        *[f'    "{_toml(item)}",' for item in preseed_entries],
         "]",
-        "packages = [",
-        *[f'    "{_toml(item)}",' for item in args.packages],
-        "]",
+        *(["packages = []"] if not args.packages else ["packages = [", *[f'    "{_toml(item)}",' for item in args.packages], "]"]),
         "",
     ]
     original = registry_path.read_text(encoding="utf-8")
     candidate = original.rstrip() + "\n" + "\n".join(block)
     if args.dry_run:
+        if copy_source is not None and copy_destination is not None:
+            print(f"dry run: would copy {copy_source} to {copy_destination.relative_to(context.repo).as_posix()}")
         print("dry run: would append profile block:")
         print("\n".join(block))
+        if args.build:
+            print("dry run: would rebuild the pxe menus")
         return EXIT_OK
+
+    if copy_source is not None and copy_destination is not None:
+        copy_destination.parent.mkdir(parents=True, exist_ok=True)
+        if copy_source != copy_destination.resolve():
+            shutil.copyfile(copy_source, copy_destination)
+        copied = copy_destination
 
     registry_path.write_text(candidate, encoding="utf-8")
     try:
@@ -272,7 +303,13 @@ def cmd_add_profile(args: argparse.Namespace) -> int:
     if problems:
         registry_path.write_text(original, encoding="utf-8")
         raise ValidationError("profile rejected and registry restored", problems)
+    if copied is not None:
+        print(f"copied preseed to {copied.relative_to(context.repo).as_posix()}")
     print(f"registered profile {args.id}")
+    if args.build:
+        written = MenuService(context.app).write(("pxe",), _grub_options(args, context.app))
+        for path in written:
+            print(f"wrote {path}")
     return EXIT_OK
 
 
@@ -660,6 +697,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_profile.add_argument("--description")
     add_profile.add_argument("--preseed", action="append", default=[])
     add_profile.add_argument("--packages", action="append", default=[])
+    add_profile.add_argument("--copy-from", help="copy an external preseed into profiles/<family>/<id>.cfg and register it")
+    add_profile.add_argument("--force", action="store_true", help="replace an existing copied preseed")
+    add_profile.add_argument("--no-build", dest="build", action="store_false", help="register only; do not rebuild the pxe menus")
     add_profile.add_argument("--dry-run", action="store_true")
     common(add_profile)
     add_profile.set_defaults(func=cmd_add_profile)

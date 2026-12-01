@@ -159,7 +159,7 @@ def test_unattended_installers_render_as_one_submenu(workspace: Workspace, debia
 
     group = next(path for path in files if path.endswith("-unattended-collective-installer.cfg"))
     labels = [label for label in re.findall(r'^menuentry "([^"]+)"', files[group], re.MULTILINE) if label not in {"Back", "Main Menu"}]
-    assert set(labels) == {"TrinityCore BNet"}
+    assert set(labels) == {"Server", "TrinityCore BNet"}
 
 
 def test_installer_submenu_entries_keep_their_boot_commands(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
@@ -177,12 +177,13 @@ def test_installer_submenu_entries_keep_their_boot_commands(workspace: Workspace
     normal = boot_lines(files[distro])
     installers = boot_lines(files[group])
     assert len(normal) == 1
-    assert len(installers) == 1
+    assert len(installers) == 2
     payload = normal[0][0].split(" priority=critical")[0]
     for linux, initrd_line in installers:
         assert linux.split(" auto=true")[0] == payload
         assert initrd_line == normal[0][1]
     assert "/preseed/trinitycore-bnet.cfg" in files[group]
+    assert "/preseed/server.cfg" in files[group]
 
 
 def test_every_nested_level_carries_back_and_main_menu(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:

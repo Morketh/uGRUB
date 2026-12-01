@@ -30,7 +30,8 @@ def preseed_secrets(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path.write_text(
         "[secrets]\n"
         'admiral_password_hash = "$6$testsalt$testhashadmiral"\n'
-        'zaine_password_hash = "$6$testsalt$testhashzaine"\n',
+        "\n[users]\n"
+        'zaine = "$6$testsalt$testhashzaine"\n',
         encoding="utf-8",
     )
     os.environ["UGRUB_SECRETS"] = str(path)

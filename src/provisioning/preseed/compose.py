@@ -13,7 +13,7 @@ from pathlib import Path
 
 from provisioning.errors import ValidationError
 from provisioning.packages.manifest import PKGSEL_PLACEHOLDER, PackageManifest, load_package_files
-from provisioning.preseed.secrets import load_secrets, resolve
+from provisioning.preseed.secrets import ACCOUNTS_TOKEN, accounts_snippet, load_secrets, load_users, resolve
 from provisioning.profiles.load import Profile
 
 PKGSEL_KEY = ("d-i", "pkgsel/include")
@@ -109,6 +109,7 @@ def compose_preseed(
     *,
     packages: PackageManifest | None = None,
     secrets: Mapping[str, str] | None = None,
+    users: Mapping[str, str] | None = None,
 ) -> PreseedDocument:
     """Compose a profile's preseed fragments.
 
@@ -117,6 +118,8 @@ def compose_preseed(
         packages: Pre-loaded package manifest; loaded from the profile when omitted.
         secrets: Secret values for ``{{secret:<name>}}`` tokens. When omitted the
             values are read from the out-of-band secrets file.
+        users: Additional accounts for ``{{accounts}}``. When omitted the values
+            are read from the ``[users]`` table of the same file.
 
     Returns:
         The composed document.
@@ -168,7 +171,13 @@ def compose_preseed(
         )
 
     secret_values = load_secrets() if secrets is None else secrets
+    account_values = load_users() if users is None else users
+    primary = index[("d-i", "passwd/username")].value if ("d-i", "passwd/username") in index else ""
     for line in document.lines:
+        if ACCOUNTS_TOKEN in line.value:
+            if not account_values:
+                raise ValidationError(f"{profile.id}: {line.question} uses {ACCOUNTS_TOKEN} but no accounts are configured")
+            line.value = line.value.replace(ACCOUNTS_TOKEN, accounts_snippet(account_values, primary))
         if "{{secret:" in line.value:
             line.value = resolve(line.value, secret_values, where=f"{profile.id}: {line.question}")
     return document

@@ -294,3 +294,49 @@ def test_trinitycore_profile_resolves_secrets(repo_root: Path, preseed_secrets: 
     assert "{{secret:" not in text
     assert "$6$testsalt$testhashadmiral" in text
     assert "$6$testsalt$testhashzaine" in text
+
+
+def test_accounts_snippet_creates_extra_users_in_sudo(tmp_path: Path) -> None:
+    """Extra accounts are created, authorised for sudo and given their hash."""
+    from provisioning.preseed.secrets import accounts_snippet
+
+    snippet = accounts_snippet({"zaine": "$6$salt$hash", "ops": "$6$salt$hash2"}, primary="admiral")
+    assert "in-target useradd -m -s /bin/bash ops" in snippet
+    assert "in-target useradd -m -s /bin/bash zaine" in snippet
+    assert snippet.count("usermod -aG sudo") == 2
+    assert "echo 'zaine:$6$salt$hash' | in-target chpasswd -e" in snippet
+
+
+def test_accounts_snippet_never_recreates_the_installer_user() -> None:
+    """The installer already creates its own account; only sudo membership is added."""
+    from provisioning.preseed.secrets import accounts_snippet
+
+    snippet = accounts_snippet({"admiral": "$6$salt$hash"}, primary="admiral")
+    assert "useradd" not in snippet
+    assert "chpasswd" not in snippet
+    assert "in-target usermod -aG sudo admiral" in snippet
+
+
+def test_server_profile_is_a_plain_server(repo_root: Path) -> None:
+    """The server profile drops the build toolchain and keeps management tooling."""
+    registry = ProfileRegistry.load(repo_root)
+    item = registry.get("server")
+    document = compose_preseed(item, packages=load_package_files(item.package_files), users={"zaine": "$6$salt$hash"})
+    assert validate_preseed(document) == []
+    packages = (document.get("pkgsel/include") or "").split()
+    assert "git" not in packages and "git-lfs" not in packages
+    assert "cmake" not in packages and "build-essential" not in packages
+    for tool in ("rsync", "tmux", "jq", "net-tools", "tcpdump", "lsof", "python3-venv"):
+        assert tool in packages
+    assert "{{accounts}}" not in document.render(profile_id=item.id)
+    assert "usermod -aG sudo zaine" in document.render(profile_id=item.id)
+
+
+def test_accounts_token_replaces_with_the_configured_users(repo_root: Path) -> None:
+    """Every profile using {{accounts}} gets one block per configured account."""
+    registry = ProfileRegistry.load(repo_root)
+    item = registry.get("server")
+    document = compose_preseed(item, packages=load_package_files(item.package_files), users={"alpha": "$6$s$h", "beta": "$6$s$h"})
+    command = document.get("preseed/late_command") or ""
+    assert "in-target useradd -m -s /bin/bash alpha" in command
+    assert "in-target useradd -m -s /bin/bash beta" in command
