@@ -41,7 +41,8 @@ class PxeSettings:
         store_root: Container path where the content store is mounted.
         iso_root: Container path where the source ISO repository is mounted.
         themes_root: Container path where the repository GRUB themes are mounted.
-        bootfile: Bootfile name at the TFTP root, as advertised to PXE clients.
+        bootfile: Bootfile name at the TFTP root, as advertised to UEFI PXE clients.
+        bios_bootfile: Bootfile name at the TFTP root for legacy BIOS clients.
         sources_mount: Read-only ISO repository path, empty when unset.
         sources_http_prefix: HTTP path the source repository is served on.
     """
@@ -61,6 +62,7 @@ class PxeSettings:
     iso_root: str = "/srv/iso"
     themes_root: str = "/srv/themes"
     bootfile: str = "grubnetx64.efi"
+    bios_bootfile: str = "grub/i386-pc/core.0"
     sources_mount: str = ""
     sources_http_prefix: str = ""
 
@@ -108,6 +110,7 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
             iso_root=str(http.get("iso_root", "/srv/iso")),
             themes_root=str(http.get("themes_root", "/srv/themes")),
             bootfile=str(tftp.get("bootfile", "grubnetx64.efi")),
+            bios_bootfile=str(tftp.get("bios_bootfile", "grub/i386-pc/core.0")),
             sources_mount=str(data.get("sources", {}).get("mount", "")),
             sources_http_prefix=str(data.get("sources", {}).get("http_prefix", "")),
         )

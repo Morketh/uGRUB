@@ -73,6 +73,7 @@ def network_options(app: ProvisioningApplication, options: GrubOptions) -> Netwo
         http_base=options.http_base,
         tftp_server=options.tftp_server,
         bootfile=settings.bootfile,
+        bios_bootfile=settings.bios_bootfile,
     )
 
 

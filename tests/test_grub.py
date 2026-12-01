@@ -38,7 +38,8 @@ def test_usb_bios_render(workspace: Workspace, debian_iso: Path, rules: Classifi
     assert "search --no-floppy --fs-uuid --set=root ABCD-1234" in rendered.text
     assert "linux (loop)/install.amd/vmlinuz" in rendered.combined_text()
     assert "http," not in rendered.combined_text()
-    assert "insmod efi_gop" not in rendered.combined_text()
+    assert 'if [ "$grub_platform" = "efi" ]; then' in rendered.combined_text()
+    assert "insmod vbe" in rendered.combined_text()
 
 
 def test_usb_uefi_render_uses_label_without_uuid(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
@@ -264,3 +265,21 @@ def test_generated_levels_parse_with_grub_script_check(
             target.write_text(text, encoding="utf-8")
             completed = subprocess.run(["grub-script-check", str(target)], capture_output=True, text=True, check=False)
             assert completed.returncode == 0, f"{path}: {completed.stderr}"
+
+
+def test_usb_config_boots_both_firmwares_from_one_file(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """One installed grub.cfg must select its modules from grub_platform."""
+    record = ingest(workspace, debian_iso, rules, registry, ("usb",))
+    bios = render_removable_config(usb_model(record, registry, rules), GrubOptions(uuid="ABCD-1234"), "bios")
+    uefi = render_removable_config(usb_model(record, registry, rules), GrubOptions(uuid="ABCD-1234"), "uefi")
+    for rendered in (bios, uefi):
+        text = rendered.combined_text()
+        assert 'if [ "$grub_platform" = "efi" ]; then' in text
+        assert "insmod efi_gop" in text
+        assert "insmod vbe" in text
+    assert _entry_bodies(bios.combined_text()) == _entry_bodies(uefi.combined_text())
+
+
+def _entry_bodies(text: str) -> list[str]:
+    """Return every boot command, ignoring provenance headers."""
+    return [line.strip() for line in text.splitlines() if line.strip().startswith(("linux ", "initrd ", "kfreebsd ", "configfile "))]

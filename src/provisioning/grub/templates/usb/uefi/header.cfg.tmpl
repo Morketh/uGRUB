@@ -9,8 +9,13 @@ insmod ext2
 insmod fat
 insmod iso9660
 insmod loopback
-insmod efi_gop
-insmod efi_uga
+# Module set is chosen at runtime: one config boots on UEFI and legacy BIOS.
+if [ "$grub_platform" = "efi" ]; then
+  insmod efi_gop
+else
+  insmod vbe
+  insmod vga
+fi
 insmod all_video
 insmod gfxterm
 insmod png

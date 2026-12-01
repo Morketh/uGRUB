@@ -153,3 +153,30 @@ def test_duplicate_package_selection_is_reported(tmp_path: Path) -> None:
     )
     problems = validate_preseed(compose_preseed(item))
     assert any("duplicate packages" in problem for problem in problems)
+
+
+def test_every_profile_partitions_gpt_for_bios_and_uefi(repo_root: Path) -> None:
+    """One recipe must install on legacy BIOS and UEFI: biosgrub + ESP + root."""
+    registry = ProfileRegistry.load(repo_root)
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
+        text = document.render(profile_id=profile_id)
+        recipe = next(line for line in text.splitlines() if line.startswith("d-i partman-auto/expert_recipe"))
+        assert "method{ biosgrub }" in recipe, profile_id
+        assert "method{ efi } format{ }" in recipe, profile_id
+        assert "mountpoint{ / }" in recipe, profile_id
+        assert "d-i grub-installer/bootdev string default" in text, profile_id
+        assert "d-i partman-efi/non_efi_system boolean true" in text, profile_id
+        assert "d-i grub-installer/force-efi-extra-removable boolean false" in text, profile_id
+
+
+def test_preseed_composition_keeps_the_esp_recipe(repo_root: Path) -> None:
+    """A profile fragment must not be able to drop the ESP by overriding the recipe."""
+    registry = ProfileRegistry.load(repo_root)
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
+        values = [line.value for line in document.lines if line.question == "partman-auto/expert_recipe"]
+        assert len(values) == 1, profile_id
+        assert "method{ efi }" in values[0], profile_id

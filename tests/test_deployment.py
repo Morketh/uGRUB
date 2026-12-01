@@ -269,3 +269,32 @@ def test_usb_plan_installs_menu_levels_on_the_stick(workspace: Workspace, debian
     assert "boot/grub/grub.cfg" in destinations
     assert "boot/grub/menu/production.cfg" in destinations
     assert any(path.startswith("boot/grub/menu/production-debian-") for path in destinations)
+
+
+def test_dnsmasq_advertises_a_legacy_bootfile(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Legacy BIOS clients must be handed a payload that exists at the TFTP root."""
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(
+        model_for(record, registry, rules, "pxe"),
+        GrubOptions(),
+        network=NetworkOptions(bootfile="shimx64.efi", bios_bootfile="grub/i386-pc/core.0"),
+        preseed_documents=preseed_documents(registry),
+    )
+    text = next(artifact.content or "" for artifact in plan.artifacts if artifact.relative_path == "generated/pxe/dnsmasq.conf")
+    assert "pxe-service=7,\"Boot UEFI PXE (GRUB)\",shimx64.efi,192.168.2.104" in text
+    assert "pxe-service=0,\"Boot BIOS PXE (GRUB)\",grub/i386-pc/core.0,192.168.2.104" in text
+    assert "dhcp-boot=tag:!efi-x86_64,grub/i386-pc/core.0,192.168.2.104" in text
+    assert "pxelinux.0" not in text
+
+
+def test_tftp_chainload_selects_a_menu_per_firmware(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """One TFTP config must route UEFI and legacy BIOS to their own menus."""
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(model_for(record, registry, rules, "pxe"), GrubOptions(), preseed_documents=preseed_documents(registry))
+    text = next(artifact.content or "" for artifact in plan.artifacts if artifact.relative_path == "generated/pxe/grub/grub.cfg")
+    assert 'if [ "$grub_platform" = "efi" ]; then' in text
+    assert "insmod efinet" in text
+    assert "/grub/uefi/grub.cfg" in text
+    assert "insmod pxe" in text
+    assert "/grub/bios/grub.cfg" in text
+    assert "net_bootp" not in text

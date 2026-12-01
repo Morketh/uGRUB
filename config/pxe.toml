@@ -22,6 +22,9 @@ server = "192.168.2.104"
 # to it) when the firmware enforces Secure Boot; grubnetx64.efi is the
 # standalone loader for firmware without signature enforcement.
 bootfile = "grubnetx64.efi"
+# Legacy BIOS bootfile. grub/i386-pc/core.0 is the NBP grub-mknetdir produces
+# for the i386-pc tree in the TFTP root; core.0 chainloads /grub/bios/grub.cfg.
+bios_bootfile = "grub/i386-pc/core.0"
 
 [network]
 interface = "vmbr0"
