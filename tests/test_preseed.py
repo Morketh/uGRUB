@@ -180,3 +180,14 @@ def test_preseed_composition_keeps_the_esp_recipe(repo_root: Path) -> None:
         values = [line.value for line in document.lines if line.question == "partman-auto/expert_recipe"]
         assert len(values) == 1, profile_id
         assert "method{ efi }" in values[0], profile_id
+
+
+def test_partitioning_runs_without_asking_which_disk(repo_root: Path) -> None:
+    """With more than one disk attached partman-auto stops for a human unless told."""
+    registry = ProfileRegistry.load(repo_root)
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
+        text = document.render(profile_id=profile_id)
+        assert "d-i partman-auto/disk string /dev/sda" in text, profile_id
+        assert "d-i partman-auto/init_automatically_partition select regular" in text, profile_id
