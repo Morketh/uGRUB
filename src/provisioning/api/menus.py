@@ -72,6 +72,7 @@ def network_options(app: ProvisioningApplication, options: GrubOptions) -> Netwo
         netmask=settings.netmask,
         http_base=options.http_base,
         tftp_server=options.tftp_server,
+        bootfile=settings.bootfile,
     )
 
 
@@ -91,6 +92,7 @@ def http_paths(app: ProvisioningApplication) -> HttpPaths:
         preseed_prefix=settings.preseed_prefix,
         iso_root=settings.iso_root,
         iso_prefix=settings.sources_http_prefix,
+        themes_root=settings.themes_root,
     )
 
 

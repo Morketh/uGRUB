@@ -25,6 +25,8 @@ services:
     volumes:
       - "${UGRUB_STORE:-/srv/nfs/ugrub}:/srv/ugrub:ro"
       - "${UGRUB_ISO:-/srv/nfs/iso}:/srv/iso:ro"
+      # GRUB themes the generated menu loads from /grub/themes/...
+      - "${UGRUB_THEMES:-../grub/themes}:/srv/themes:ro"
       # Authoritative server configuration, produced by the control plane:
       #   ugrpc provision deploy --target pxe
       - "${UGRUB_STORE:-/srv/nfs/ugrub}/generated/pxe/nginx.conf:/etc/nginx/conf.d/default.conf:ro"

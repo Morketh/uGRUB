@@ -40,6 +40,8 @@ class PxeSettings:
         preseed_prefix: HTTP path prefix for preseed files.
         store_root: Container path where the content store is mounted.
         iso_root: Container path where the source ISO repository is mounted.
+        themes_root: Container path where the repository GRUB themes are mounted.
+        bootfile: Bootfile name at the TFTP root, as advertised to PXE clients.
         sources_mount: Read-only ISO repository path, empty when unset.
         sources_http_prefix: HTTP path the source repository is served on.
     """
@@ -57,6 +59,8 @@ class PxeSettings:
     preseed_prefix: str = "/preseed"
     store_root: str = "/srv/ugrub"
     iso_root: str = "/srv/iso"
+    themes_root: str = "/srv/themes"
+    bootfile: str = "grubnetx64.efi"
     sources_mount: str = ""
     sources_http_prefix: str = ""
 
@@ -102,6 +106,8 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
             preseed_prefix=str(http.get("preseed_prefix", "/preseed")),
             store_root=str(http.get("root", "/srv/ugrub")),
             iso_root=str(http.get("iso_root", "/srv/iso")),
+            themes_root=str(http.get("themes_root", "/srv/themes")),
+            bootfile=str(tftp.get("bootfile", "grubnetx64.efi")),
             sources_mount=str(data.get("sources", {}).get("mount", "")),
             sources_http_prefix=str(data.get("sources", {}).get("http_prefix", "")),
         )

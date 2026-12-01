@@ -487,7 +487,9 @@ silent fallback.
 | `[http] preseed_prefix` | `/preseed` | HTTP path composed preseed files are served under |
 | `[http] root` | `/srv/ugrub` | container path the content store is mounted at |
 | `[http] iso_root` | `/srv/iso` | container path the source ISO repository is mounted at |
+| `[http] themes_root` | `/srv/themes` | container path the repository GRUB themes are mounted at |
 | `[tftp] server` | `192.168.2.104` | address advertised to clients as the TFTP server |
+| `[tftp] bootfile` | `grubnetx64.efi` | bootfile at the TFTP root; `shimx64.efi` with a signed `grubx64.efi` when Secure Boot is enforced |
 | `[network] interface` | `vmbr0` | server interface on the provisioning segment |
 | `[network] network` | `192.168.2.0` | network address for the dnsmasq proxy-DHCP range |
 | `[network] netmask` | `255.255.255.0` | netmask for that range |

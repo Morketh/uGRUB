@@ -13,9 +13,15 @@ preseed_prefix = "/preseed"
 # onto them.
 root = "/srv/ugrub"
 iso_root = "/srv/iso"
+# Repository GRUB themes, mounted read-only; the menu fetches /grub/themes/...
+themes_root = "/srv/themes"
 
 [tftp]
 server = "192.168.2.104"
+# Bootfile at the TFTP root. Use shimx64.efi (with the signed grubx64.efi next
+# to it) when the firmware enforces Secure Boot; grubnetx64.efi is the
+# standalone loader for firmware without signature enforcement.
+bootfile = "grubnetx64.efi"
 
 [network]
 interface = "vmbr0"

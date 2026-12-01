@@ -20,6 +20,9 @@ Locations served:
 | `/media/` | `<root>/media/` | extracted kernels, initrds and copy-mode images |
 | `/preseed/` | `<root>/preseed/` | composed unattended configuration |
 | `/iso/` | `<iso_root>/` | original ISO repository, only when `[sources]` is set |
+| `/grub/uefi/grub.cfg` | `<root>/generated/pxe/uefi/grub.cfg` | UEFI menu the chainload config hands over to |
+| `/grub/bios/grub.cfg` | `<root>/generated/pxe/bios/grub.cfg` | BIOS menu, same purpose |
+| `/grub/themes/` | `<themes_root>/` | repository GRUB themes, fonts and icons |
 | `/healthz` | - | `200 ok`, used by the container healthcheck |
 
 ## Content store

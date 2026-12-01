@@ -125,6 +125,22 @@ def test_pxe_plan_generates_proxy_dhcp_config(workspace: Workspace, debian_iso: 
     assert "dhcp-boot=tag:efi-x86_64,grubnetx64.efi" in text
     assert "port=0" in text
     assert "enable-tftp" not in text
+    assert 'pxe-service=7,"Boot UEFI PXE (GRUB)",grubnetx64.efi' in text
+    assert "dhcp-boot=tag:efi-x86_64,grubnetx64.efi" in text
+
+
+def test_proxy_dhcp_uses_the_configured_bootfile(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(
+        model_for(record, registry, rules, "pxe"),
+        GrubOptions(),
+        network=NetworkOptions(bootfile="shimx64.efi"),
+        preseed_documents=preseed_documents(registry),
+    )
+    dnsmasq = next(artifact for artifact in plan.artifacts if artifact.relative_path == "generated/pxe/dnsmasq.conf")
+    text = dnsmasq.content or ""
+    assert 'pxe-service=7,"Boot UEFI PXE (GRUB)",shimx64.efi,192.168.2.104' in text
+    assert "dhcp-boot=tag:efi-x86_64,shimx64.efi" in text
 
 
 def test_pxe_plan_never_activates_services(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
@@ -162,6 +178,11 @@ def test_pxe_plan_generates_http_config_for_the_store(workspace: Workspace, debi
     assert "alias /srv/store/preseed/;" in text
     assert "location /iso/ {" in text
     assert "alias /srv/iso/;" in text
+    assert "location = /grub/uefi/grub.cfg {" in text
+    assert "alias /srv/store/generated/pxe/uefi/grub.cfg;" in text
+    assert "location = /grub/bios/grub.cfg {" in text
+    assert "location /grub/themes/ {" in text
+    assert "alias /srv/themes/;" in text
     assert "location = /healthz {" in text
     assert "return 404;" in text
 
@@ -183,9 +204,21 @@ def test_http_config_omits_the_iso_location_without_a_source_repository(
 
 
 def test_http_paths_normalise_trailing_slashes() -> None:
-    paths = HttpPaths(root="/srv/store/", media_prefix="/media/", preseed_prefix="/preseed/", iso_root="/srv/iso/", iso_prefix="/iso/")
+    paths = HttpPaths(root="/srv/store/", media_prefix="/media/", preseed_prefix="/preseed/", iso_root="/srv/iso/", iso_prefix="/iso/", themes_root="/srv/themes/")
     assert (paths.root, paths.media_prefix, paths.preseed_prefix) == ("/srv/store", "/media", "/preseed")
-    assert (paths.iso_root, paths.iso_prefix) == ("/srv/iso", "/iso")
+    assert (paths.iso_root, paths.iso_prefix, paths.themes_root) == ("/srv/iso", "/iso", "/srv/themes")
+
+
+def test_pxe_chainload_config_brings_the_network_up(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(model_for(record, registry, rules, "pxe"), GrubOptions(), preseed_documents=preseed_documents(registry))
+    chainload = next(artifact for artifact in plan.artifacts if artifact.relative_path == "generated/pxe/grub/grub.cfg")
+    text = chainload.content or ""
+    assert "insmod net" in text
+    assert "insmod efinet" in text
+    assert "net_bootp" not in text
+    assert "configfile (http," in text
+    assert "/grub/uefi/grub.cfg" in text
 
 
 def test_pxe_plan_detects_missing_media_in_http_root(
