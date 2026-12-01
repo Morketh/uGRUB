@@ -134,8 +134,16 @@ class MediaRecord:
     payload_sources: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict:
-        """Return a JSON serialisable representation."""
-        return asdict(self)
+        """Return a JSON serialisable representation.
+
+        Records without an edition omit the key entirely, so saving a manifest
+        leaves records that carry no product variant byte-identical to how the
+        previous schema wrote them.
+        """
+        payload = asdict(self)
+        if not self.edition:
+            payload.pop("edition", None)
+        return payload
 
     @classmethod
     def from_dict(cls, data: dict) -> MediaRecord:

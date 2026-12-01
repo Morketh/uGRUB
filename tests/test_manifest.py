@@ -130,7 +130,7 @@ def test_edition_roundtrip(tmp_path: Path) -> None:
 
 def test_records_without_an_edition_load_unchanged() -> None:
     data = make_record().to_dict()
-    data.pop("edition")
+    assert "edition" not in data
     record = MediaRecord.from_dict(data)
     assert record.edition == ""
     assert record.media_id == "debian-13.3.0-amd64"
