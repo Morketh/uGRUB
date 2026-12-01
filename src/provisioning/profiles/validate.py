@@ -34,7 +34,7 @@ def validate_registry(registry: ProfileRegistry, families: set[str] | None = Non
             problems.append(f"{profile_id}: {exc}")
             continue
         problems.extend(f"{profile_id}: {problem}" for problem in validate_preseed(document))
-        if not packages.packages:
+        if not packages.packages and not document.get("pkgsel/include"):
             problems.append(f"{profile_id}: profile selects no packages")
     return problems
 

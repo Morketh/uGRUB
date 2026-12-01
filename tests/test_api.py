@@ -87,11 +87,12 @@ def test_media_identifier_and_paths_are_shared() -> None:
 def test_profiles_resolve_and_preview(repo_root: Path, tmp_path: Path) -> None:
     service = ProfileService(application(repo_root, tmp_path))
     views = service.views()
-    assert [view.profile_id for view in views] == ["collective-minimal", "collective-server", "collective-workstation"]
+    assert [view.profile_id for view in views] == ["trinitycore-bnet"]
     assert all(view.valid for view in views)
-    preview = service.preview("collective-server")
+    preview = service.preview("trinitycore-bnet")
     assert "pkgsel/include" in preview.preseed
-    assert "openssh-server" in preview.packages
+    assert "build-essential" in preview.preseed
+    assert "ssh-server" in preview.preseed
     assert preview.valid
 
 
@@ -244,7 +245,7 @@ def test_dashboard_uses_backend_state(repo_root: Path, tmp_path: Path, debian_is
     data = app.dashboard()
     assert data.media_total == 1
     assert data.media_by_category == {"production": 1}
-    assert data.profiles_total == 3
+    assert data.profiles_total == 1
     assert data.profiles_invalid == 0
     assert data.pxe is not None
     assert data.media_pxe_staged == 1

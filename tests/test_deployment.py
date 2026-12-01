@@ -156,7 +156,7 @@ def test_pxe_plan_writes_preseed_and_tftp_manifest(workspace: Workspace, debian_
     record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
     plan = PxeBackend().plan(model_for(record, registry, rules, "pxe"), GrubOptions(), preseed_documents=preseed_documents(registry))
     destinations = {artifact.relative_path for artifact in plan.artifacts}
-    assert "preseed/collective-server.cfg" in destinations
+    assert "preseed/trinitycore-bnet.cfg" in destinations
     assert "generated/pxe/grub/grub.cfg" in destinations
     assert "generated/pxe/tftp-manifest.txt" in destinations
 

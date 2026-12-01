@@ -24,7 +24,7 @@ def make_record(**overrides: object) -> MediaRecord:
         "iso_size": 123,
         "sha256": "a" * 64,
         "capabilities": BootCapabilities(bios=True, uefi=True, usb=True, pxe=True, normal=True, unattended=True),
-        "profiles": ["collective-server"],
+        "profiles": ["trinitycore-bnet"],
         "targets": {"usb": TargetState(staged=True, path="images/production/debian/debian", payloads={"kernel": "payload/vmlinuz"})},
         "payload_sources": {"kernel": "install.amd/vmlinuz"},
     }

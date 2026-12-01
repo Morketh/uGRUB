@@ -117,6 +117,8 @@ class RenderedMenu:
         problems: Reference problems detected while rendering.
         files: Additional menu level files, keyed by path relative to the
             firmware directory (for example ``menu/production.cfg``).
+        entries: Number of boot entries the model contributed. An empty menu is
+            valid; a populated one must carry a kernel path.
     """
 
     text: str
@@ -125,6 +127,7 @@ class RenderedMenu:
     preseed_files: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     files: dict[str, str] = field(default_factory=dict)
+    entries: int = 0
 
     def combined_text(self) -> str:
         """Return the top-level menu plus every nested level, for inspection."""
@@ -213,7 +216,7 @@ def render_removable_config(model: MenuModel, options: GrubOptions, firmware: st
 
     tree = build_menu_tree(model)
     preseed_files: list[str] = []
-    rendered = RenderedMenu(text="", target="usb", firmware=firmware)
+    rendered = RenderedMenu(text="", target="usb", firmware=firmware, entries=model.entry_count)
     rendered.files = _render_levels(
         tree,
         preseed_files=preseed_files,
@@ -259,7 +262,7 @@ def render_network_config(model: MenuModel, options: GrubOptions, firmware: str 
     tree = build_menu_tree(model)
     preseed_files: list[str] = []
     nav_ref = lambda key: f"{http_root}/grub/{firmware}/{_level_path(key)}"  # noqa: E731
-    rendered = RenderedMenu(text="", target="pxe", firmware=firmware)
+    rendered = RenderedMenu(text="", target="pxe", firmware=firmware, entries=model.entry_count)
     rendered.files = _render_levels(
         tree,
         preseed_files=preseed_files,
@@ -375,7 +378,7 @@ def validate_rendered(rendered: RenderedMenu) -> list[str]:
             problems.append("pxe output contains a filesystem label reference")
         if "insmod http" not in text:
             problems.append("pxe output does not load the http module")
-        if not re.search(r"^\s*linux \(http,", text, re.MULTILINE):
+        if rendered.entries and not re.search(r"^\s*linux \(http,", text, re.MULTILINE):
             problems.append("pxe output has no HTTP kernel path")
     if not rendered.text.lstrip().startswith("#"):
         problems.append("generated output must start with a provenance header")

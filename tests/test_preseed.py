@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,8 @@ from provisioning.packages.manifest import load_package_files
 from provisioning.preseed.compose import compose_preseed
 from provisioning.preseed.validate import validate_preseed
 from provisioning.profiles.load import Profile, ProfileRegistry
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def profile(tmp_path: Path, fragments: list[str], packages: list[str] | None = None) -> Profile:
@@ -93,6 +96,39 @@ def test_required_questions_are_reported(tmp_path: Path) -> None:
     assert any("mirror/http/hostname" in problem for problem in problems)
 
 
+def test_crypted_password_is_accepted(tmp_path: Path) -> None:
+    """A crypt(3) hash is not a recoverable secret and must compose."""
+    item = profile(
+        tmp_path,
+        [
+            "d-i debian-installer/locale string en_US.UTF-8\n",
+            "d-i mirror/http/hostname string deb.debian.org\n",
+            "d-i partman/confirm boolean true\n",
+            "d-i passwd/username string admiral\n",
+            "d-i passwd/user-password-crypted password $6$testsalt$testhashadmiral\n",
+        ],
+        ["sudo\n"],
+    )
+    assert validate_preseed(compose_preseed(item)) == []
+
+
+def test_plaintext_password_in_a_password_question_is_rejected(tmp_path: Path) -> None:
+    """A literal password in a `password` type question is unsafe to serve."""
+    item = profile(
+        tmp_path,
+        [
+            "d-i debian-installer/locale string en_US.UTF-8\n",
+            "d-i mirror/http/hostname string deb.debian.org\n",
+            "d-i partman/confirm boolean true\n",
+            "d-i passwd/username string admiral\n",
+            "d-i passwd/user-password-crypted password hunter2\n",
+        ],
+        ["sudo\n"],
+    )
+    problems = validate_preseed(compose_preseed(item))
+    assert any("crypt(3) hash" in problem for problem in problems)
+
+
 def test_plaintext_password_is_rejected(tmp_path: Path) -> None:
     item = profile(
         tmp_path,
@@ -155,39 +191,106 @@ def test_duplicate_package_selection_is_reported(tmp_path: Path) -> None:
     assert any("duplicate packages" in problem for problem in problems)
 
 
-def test_every_profile_partitions_gpt_for_bios_and_uefi(repo_root: Path) -> None:
-    """One recipe must install on legacy BIOS and UEFI: biosgrub + ESP + root."""
+def test_trinitycore_profile_matches_the_working_build(repo_root: Path) -> None:
+    """The shipped profile must compose to the preseed that installs this VM."""
     registry = ProfileRegistry.load(repo_root)
-    for profile_id in registry.ids():
-        profile = registry.get(profile_id)
-        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
-        text = document.render(profile_id=profile_id)
-        recipe = next(line for line in text.splitlines() if line.startswith("d-i partman-auto/expert_recipe"))
-        assert "method{ biosgrub }" in recipe, profile_id
-        assert "method{ efi } format{ }" in recipe, profile_id
-        assert "mountpoint{ / }" in recipe, profile_id
-        assert "d-i grub-installer/bootdev string default" in text, profile_id
-        assert "d-i partman-efi/non_efi_system boolean true" in text, profile_id
-        assert "d-i grub-installer/force-efi-extra-removable boolean false" in text, profile_id
+    item = registry.get("trinitycore-bnet")
+    document = compose_preseed(item, packages=load_package_files(item.package_files))
+    assert validate_preseed(document) == []
+    text = document.render(profile_id=item.id)
+
+    assert "d-i netcfg/get_hostname string trinitycore-bnet" in text
+    assert "d-i time/zone string America/Boise" in text
+    assert "d-i partman-auto/method string lvm" in text
+    assert "d-i partman-auto/choose_recipe select atomic" in text
+    assert "d-i passwd/user-password-crypted password $6$" in text
+    assert "tasksel tasksel/first multiselect standard, ssh-server" in text
 
 
-def test_preseed_composition_keeps_the_esp_recipe(repo_root: Path) -> None:
-    """A profile fragment must not be able to drop the ESP by overriding the recipe."""
+def test_trinitycore_packages_are_one_statement(repo_root: Path) -> None:
+    """d-i does not continue a value across a backslash break, so keep one line."""
     registry = ProfileRegistry.load(repo_root)
-    for profile_id in registry.ids():
-        profile = registry.get(profile_id)
-        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
-        values = [line.value for line in document.lines if line.question == "partman-auto/expert_recipe"]
-        assert len(values) == 1, profile_id
-        assert "method{ efi }" in values[0], profile_id
+    item = registry.get("trinitycore-bnet")
+    document = compose_preseed(item, packages=load_package_files(item.package_files))
+    value = document.get("pkgsel/include")
+    assert value is not None
+    assert "\\" not in value
+    for package in ("build-essential", "cmake", "docker.io", "default-libmysqlclient-dev", "qemu-guest-agent"):
+        assert package in value.split()
 
 
-def test_partitioning_runs_without_asking_which_disk(repo_root: Path) -> None:
-    """With more than one disk attached partman-auto stops for a human unless told."""
+def test_trinitycore_late_command_runs_both_halves(repo_root: Path) -> None:
+    """d-i keeps only the last late_command, so Tailscale and the extra user share one."""
     registry = ProfileRegistry.load(repo_root)
-    for profile_id in registry.ids():
-        profile = registry.get(profile_id)
-        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
-        text = document.render(profile_id=profile_id)
-        assert "d-i partman-auto/disk string /dev/sda" in text, profile_id
-        assert "d-i partman-auto/init_automatically_partition select regular" in text, profile_id
+    item = registry.get("trinitycore-bnet")
+    document = compose_preseed(item, packages=load_package_files(item.package_files))
+    commands = [line.value for line in document.lines if line.question == "preseed/late_command"]
+    assert len(commands) == 1
+    command = commands[0]
+    assert "pkgs.tailscale.com" in command
+    assert "apt-get install -y tailscale" in command
+    assert "useradd -m -s /bin/bash zaine" in command
+    assert "usermod -aG sudo zaine" in command
+    assert "chpasswd -e" in command
+    assert "<<" not in command
+    assert "\n" not in command
+
+
+def test_trinitycore_preseed_has_no_parse_hostile_lines(repo_root: Path) -> None:
+    """Every composed statement must be one line the installer can read."""
+    registry = ProfileRegistry.load(repo_root)
+    item = registry.get("trinitycore-bnet")
+    text = compose_preseed(item, packages=load_package_files(item.package_files)).render(profile_id=item.id)
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line or line.startswith("#"):
+            continue
+        assert "\\" not in line, f"line {number}: backslash continuation"
+        assert len(line.split()) >= 3, f"line {number}: not a statement: {line!r}"
+
+
+def test_secret_tokens_are_resolved_from_the_environment(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """Values come from the out-of-band file, never from the repository."""
+    from provisioning.preseed.secrets import resolve
+
+    secrets_file = tmp_path / "secrets.toml"
+    secrets_file.write_text('[secrets]\nexample_password_hash = "$6$salt$value"\n', encoding="utf-8")
+    monkeypatch.setenv("UGRUB_SECRETS", str(secrets_file))
+    from provisioning.preseed.secrets import load_secrets
+
+    values = load_secrets()
+    assert resolve("password {{secret:example_password_hash}}", values) == "password $6$salt$value"
+
+
+def test_missing_secret_names_the_secret_and_not_the_value(tmp_path: Path, monkeypatch) -> None:  # noqa: ANN001
+    """A build must fail loudly rather than serve a placeholder."""
+    from provisioning.errors import ValidationError
+    from provisioning.preseed.secrets import resolve
+
+    monkeypatch.setenv("UGRUB_SECRETS", str(tmp_path / "absent.toml"))
+    with pytest.raises(ValidationError, match="example_password_hash"):
+        resolve("password {{secret:example_password_hash}}", {}, where="profile: passwd/user-password-crypted")
+
+
+def test_repository_carries_no_password_hashes() -> None:
+    """Crypt(3) hashes must never be committed again."""
+    forbidden = re.compile(r"\$(1|2a|2b|2y|5|6|gy|y)\$[A-Za-z0-9./]{8,}")
+    offenders: list[str] = []
+    for root in (REPO_ROOT / "profiles", REPO_ROOT / "config", REPO_ROOT / "docs"):
+        for path in root.rglob("*"):
+            if path.is_file() and path.suffix in {".cfg", ".toml", ".md", ".txt"}:
+                text = path.read_text(encoding="utf-8", errors="ignore")
+                for line in text.splitlines():
+                    if forbidden.search(line) and "passwd" in line.lower() or (forbidden.search(line) and "chpasswd" in line):
+                        offenders.append(f"{path}: {line.strip()[:40]}")
+    assert offenders == [], offenders
+
+
+def test_trinitycore_profile_resolves_secrets(repo_root: Path, preseed_secrets: Path) -> None:
+    """The shipped profile composes only when the secrets file supplies the hashes."""
+    registry = ProfileRegistry.load(repo_root)
+    item = registry.get("trinitycore-bnet")
+    document = compose_preseed(item, packages=load_package_files(item.package_files))
+    text = document.render(profile_id=item.id)
+    assert "{{secret:" not in text
+    assert "$6$testsalt$testhashadmiral" in text
+    assert "$6$testsalt$testhashzaine" in text

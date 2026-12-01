@@ -7,11 +7,13 @@ which fragment supplied the winning value, and emits deterministic output.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from provisioning.errors import ValidationError
 from provisioning.packages.manifest import PKGSEL_PLACEHOLDER, PackageManifest, load_package_files
+from provisioning.preseed.secrets import load_secrets, resolve
 from provisioning.profiles.load import Profile
 
 PKGSEL_KEY = ("d-i", "pkgsel/include")
@@ -102,18 +104,26 @@ class PreseedDocument:
         return problems
 
 
-def compose_preseed(profile: Profile, *, packages: PackageManifest | None = None) -> PreseedDocument:
+def compose_preseed(
+    profile: Profile,
+    *,
+    packages: PackageManifest | None = None,
+    secrets: Mapping[str, str] | None = None,
+) -> PreseedDocument:
     """Compose a profile's preseed fragments.
 
     Args:
         profile: Profile supplying the fragments.
         packages: Pre-loaded package manifest; loaded from the profile when omitted.
+        secrets: Secret values for ``{{secret:<name>}}`` tokens. When omitted the
+            values are read from the out-of-band secrets file.
 
     Returns:
         The composed document.
 
     Raises:
-        ValidationError: If a fragment is missing or a statement cannot be parsed.
+        ValidationError: If a fragment is missing, a statement cannot be parsed,
+            or a referenced secret is not configured.
     """
     document = PreseedDocument()
     index: dict[tuple[str, str], PreseedLine] = {}
@@ -156,4 +166,9 @@ def compose_preseed(profile: Profile, *, packages: PackageManifest | None = None
         document.lines.append(
             PreseedLine(owner="d-i", question="pkgsel/include", kind="string", value=manifest.render_pkgsel(), source=profile.package_files[0])
         )
+
+    secret_values = load_secrets() if secrets is None else secrets
+    for line in document.lines:
+        if "{{secret:" in line.value:
+            line.value = resolve(line.value, secret_values, where=f"{profile.id}: {line.question}")
     return document

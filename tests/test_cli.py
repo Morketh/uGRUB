@@ -168,7 +168,7 @@ def test_deploy_usb_requires_destination(repo_root: Path, debian_iso: Path, tmp_
 def test_list_profiles(repo_root: Path, tmp_path: Path, capsys) -> None:  # noqa: ANN001
     code, out, _ = run(["--repo", str(repo_root), "--root", str(tmp_path / "state"), "provision", "list-profiles"], capsys)
     assert code == EXIT_OK
-    assert "collective-server" in out
+    assert "trinitycore-bnet" in out
 
 
 def test_add_profile_registers_and_restores_on_failure(tmp_path: Path, repo_root: Path, capsys) -> None:  # noqa: ANN001

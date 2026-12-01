@@ -10,6 +10,7 @@ import re
 from pathlib import Path
 
 from provisioning.preseed.compose import UNSET_PASSWORD, PreseedDocument
+from provisioning.preseed.secrets import unresolved
 
 REQUIRED_QUESTIONS = (
     ("d-i", "debian-installer/locale"),
@@ -25,6 +26,8 @@ SECRET_QUESTIONS = (
 )
 
 KEY_MATERIAL = re.compile(r"(ssh-(rsa|ed25519|dss)|BEGIN [A-Z ]*PRIVATE KEY)")
+# crypt(3) hashes are safe to serve: they are not recoverable secrets.
+CRYPTED_PASSWORD = re.compile(r"^\$(1|2a|2b|2y|5|6|gy|y)\$[^\s]+$")
 URL_PATTERN = re.compile(r"^(https?|nfs)://[^\s]+$")
 
 
@@ -41,10 +44,20 @@ def validate_preseed(document: PreseedDocument, base_url: str | None = None) -> 
     problems: list[str] = []
     problems.extend(document.validate_required(REQUIRED_QUESTIONS))
 
+    problems.extend(_check_unresolved_secrets(document))
     problems.extend(_check_credentials(document))
     problems.extend(_check_key_material(document))
     problems.extend(_check_packages(document))
     problems.extend(_check_includes(document, base_url))
+    return problems
+
+
+def _check_unresolved_secrets(document: PreseedDocument) -> list[str]:
+    """Reject documents still carrying a ``{{secret:...}}`` placeholder."""
+    problems: list[str] = []
+    for line in document.lines:
+        for name in unresolved(line.value):
+            problems.append(f"{line.question}: unresolved preseed secret {name!r}")
     return problems
 
 
@@ -60,8 +73,14 @@ def _check_credentials(document: PreseedDocument) -> list[str]:
         elif not value.strip().startswith(UNSET_PASSWORD):
             problems.append(f"{question} contains a plaintext secret; supply credentials out of band (see docs/credentials.md)")
     for line in document.lines:
-        if line.kind == "password" and line.value.strip() not in {"", UNSET_PASSWORD} and not line.value.startswith(UNSET_PASSWORD):
-            problems.append(f"{line.question}: password type question must not carry a literal value")
+        if line.kind != "password":
+            continue
+        value = line.value.strip()
+        if value in {"", UNSET_PASSWORD} or value.startswith(UNSET_PASSWORD):
+            continue
+        if CRYPTED_PASSWORD.match(value):
+            continue
+        problems.append(f"{line.question}: password type question must carry a crypt(3) hash or the locked sentinel")
     return problems
 
 

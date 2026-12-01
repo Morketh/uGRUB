@@ -7,6 +7,7 @@ the same code path as production inspection instead of mocking the filesystem.
 from __future__ import annotations
 
 import io
+import os
 import sys
 from pathlib import Path
 
@@ -15,6 +16,25 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
+
+
+@pytest.fixture(scope="session", autouse=True)
+def preseed_secrets(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Provide out-of-band preseed secrets for the whole session.
+
+    Profiles reference credentials with ``{{secret:name}}`` tokens; the repository
+    never carries values. Tests write throwaway hashes to a temporary file so the
+    real secrets file on a workstation is never required or touched.
+    """
+    path = tmp_path_factory.mktemp("secrets") / "secrets.toml"
+    path.write_text(
+        "[secrets]\n"
+        'admiral_password_hash = "$6$testsalt$testhashadmiral"\n'
+        'zaine_password_hash = "$6$testsalt$testhashzaine"\n',
+        encoding="utf-8",
+    )
+    os.environ["UGRUB_SECRETS"] = str(path)
+    return path
 
 from provisioning.media.detect import ClassificationRules  # noqa: E402
 from provisioning.profiles.load import ProfileRegistry  # noqa: E402

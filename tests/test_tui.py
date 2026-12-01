@@ -80,7 +80,7 @@ def test_dashboard_uses_backend_state(repo_root: Path, tmp_path: Path, debian_is
 
     media_text, profile_text = run_async(case())
     assert "1" in media_text
-    assert "3" in profile_text
+    assert "1" in profile_text
 
 
 def test_media_workspace_lists_and_details(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
@@ -114,7 +114,7 @@ def test_profiles_workspace_lists_registry(repo_root: Path, tmp_path: Path) -> N
             await pilot.pause()
             return app.screen.query_one("#profiles").query_one("#profile-table").row_count
 
-    assert run_async(case()) == 3
+    assert run_async(case()) == 1
 
 
 def test_usb_workspace_lists_devices_and_safety(repo_root: Path, tmp_path: Path) -> None:

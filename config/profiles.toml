@@ -5,48 +5,11 @@
 # `packages` fragments are merged, de-duplicated and rendered as pkgsel/include.
 
 [[profile]]
-id = "collective-server"
+id = "trinitycore-bnet"
 family = "debian"
-label = "Server"
-description = "Debian server: single root filesystem, SSH, standard toolchain."
+label = "TrinityCore BNet"
+description = "Debian 13 LVM build for the TrinityCore BNet VM: toolchain, Docker, Tailscale and the zaine account."
 preseed = [
-    "profiles/debian/base.cfg",
-    "profiles/debian/accounts.cfg",
-    "profiles/debian/automated/server.cfg",
+    "profiles/debian/trinitycore-bnet.cfg",
 ]
-packages = [
-    "profiles/debian/packages/base.txt",
-    "profiles/debian/packages/server.txt",
-    "profiles/debian/packages/collective.txt",
-]
-
-[[profile]]
-id = "collective-workstation"
-family = "debian"
-label = "Workstation"
-description = "Debian workstation: standard task, desktop-ready user tooling."
-preseed = [
-    "profiles/debian/base.cfg",
-    "profiles/debian/accounts.cfg",
-    "profiles/debian/automated/workstation.cfg",
-]
-packages = [
-    "profiles/debian/packages/base.txt",
-    "profiles/debian/packages/workstation.txt",
-    "profiles/debian/packages/collective.txt",
-]
-
-[[profile]]
-id = "collective-minimal"
-family = "debian"
-label = "Minimal"
-description = "Debian minimal: root filesystem, SSH server, no task selection."
-preseed = [
-    "profiles/debian/base.cfg",
-    "profiles/debian/accounts.cfg",
-    "profiles/debian/automated/minimal.cfg",
-]
-packages = [
-    "profiles/debian/packages/base.txt",
-    "profiles/debian/packages/server.txt",
-]
+packages = []

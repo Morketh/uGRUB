@@ -4,6 +4,10 @@
 # Local provisioning workspace: staged media, manifests, generated menus
 /state/
 
+# Preseed secrets: never committed, see src/provisioning/preseed/secrets.py
+.ugrpc-secrets.toml
+secrets.toml
+
 # Python tooling
 .venv/
 __pycache__/

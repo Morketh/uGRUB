@@ -329,9 +329,8 @@ def test_debian_pxe_boot_fetches_the_served_iso_when_available(repo_root: Path, 
     for line in debian_lines:
         assert f"fetch=http://192.168.2.104:8080/iso/{debian_iso.name}" in line
         assert "iso-scan" not in line
-    preseed = service.profiles.preview("collective-server").preseed
+    preseed = service.profiles.preview("trinitycore-bnet").preseed
     assert "mirror/http/hostname string deb.debian.org" in preseed
-    assert "mirror/suite string trixie" in preseed
     assert "preseed/url=" in text
 
 

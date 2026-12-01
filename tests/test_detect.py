@@ -81,7 +81,7 @@ def test_unknown_category_override_is_rejected(unknown_iso: Path, rules: Classif
 
 
 def test_unattended_requires_debian_family(rhel_iso: Path, rules: ClassificationRules) -> None:
-    result = classify(inspect_iso(rhel_iso), rules, unattended_profiles=("collective-server",))
+    result = classify(inspect_iso(rhel_iso), rules, unattended_profiles=("trinitycore-bnet",))
     assert result.unattended is False
 
 

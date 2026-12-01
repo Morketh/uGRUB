@@ -583,14 +583,19 @@ profile that is not registered here cannot appear in any menu:
 
 ```toml
 [[profile]]
-id = "collective-server"
+id = "trinitycore-bnet"
 family = "debian"
-label = "Server"
-description = "Debian server: single root filesystem, SSH, standard toolchain."
-preseed  = ["profiles/debian/base.cfg", "profiles/debian/accounts.cfg",
-            "profiles/debian/automated/server.cfg"]
-packages = ["profiles/debian/packages/base.txt", "profiles/debian/packages/server.txt"]
+label = "TrinityCore BNet"
+description = "Debian 13 LVM build for the TrinityCore BNet VM."
+preseed  = ["profiles/debian/trinitycore-bnet.cfg"]
+packages = []
 ```
+
+A profile may leave `packages` empty when its preseed already carries
+`pkgsel/include`; the composed document is what the installer reads, and every
+statement in it must stay on one line because d-i does not continue a value
+across a backslash break. A second `late_command` would be ignored, since later
+fragments win per question.
 
 `preseed` fragments are composed in the listed order and later files win on
 duplicate keys; `packages` lists are merged, de-duplicated and rendered as

@@ -34,8 +34,8 @@ media.remove(result.media_id, ("usb",))                  # PXE staging untouched
 
 ```python
 profiles = ProfileService(app)
-view = profiles.get("collective-server")
-preview = profiles.preview("collective-server")
+view = profiles.get("trinitycore-bnet")
+preview = profiles.preview("trinitycore-bnet")
 print(preview.preseed)          # composed, validated preseed
 print(preview.packages)         # merged package list
 ```
