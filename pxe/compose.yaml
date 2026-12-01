@@ -1,0 +1,52 @@
+# uGRUB PXE stack.
+#
+# Services are independent: each has its own image, container name and config, so
+# `docker compose up -d --no-deps <service>` changes exactly one of them.
+# Nothing here is started by ugrpc; review the generated configuration first.
+#
+# Content store: mount the NFS export at UGRUB_STORE (default /srv/nfs/ugrub),
+# which must contain the workspace produced by `ugrpc provision deploy --target pxe`.
+
+name: ugrub-pxe
+
+services:
+  http:
+    build: ./http
+    container_name: ugrub-http
+    restart: unless-stopped
+    ports:
+      - "${UGRUB_HTTP_PORT:-8080}:8080"
+    volumes:
+      - "${UGRUB_STORE:-/srv/nfs/ugrub}:/srv:ro"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3).status < 500 else 1)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  tftp:
+    build: ./tftp
+    container_name: ugrub-tftp
+    restart: unless-stopped
+    # Host networking: TFTP has no notion of port mapping and the DHCP proxy
+    # advertises this host's own address to clients.
+    network_mode: host
+    cap_add:
+      - NET_BIND_SERVICE
+    volumes:
+      - "${UGRUB_STORE:-/srv/nfs/ugrub}/tftp:/srv/tftp:ro"
+
+  dnsmasq:
+    build: ./dnsmasq
+    container_name: ugrub-dnsmasq
+    restart: unless-stopped
+    # Proxy DHCP must see broadcast frames on the provisioning segment.
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+      - NET_RAW
+      - NET_BIND_SERVICE
+    volumes:
+      - "./dnsmasq/dnsmasq.conf:/etc/dnsmasq.conf:ro"
+    # Logs are the only way to prove boot options are being injected:
+    #   docker compose logs -f dnsmasq
