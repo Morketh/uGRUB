@@ -172,6 +172,8 @@ def test_pxe_plan_generates_http_config_for_the_store(workspace: Workspace, debi
     nginx = next(artifact for artifact in plan.artifacts if artifact.relative_path == "generated/pxe/nginx.conf")
     text = nginx.content or ""
     assert "listen 80 so_keepalive=60:10:3;" in text
+    assert "send_timeout 5s;" in text
+    assert "keepalive_timeout 5s;" in text
     assert "location /media/ {" in text
     assert "alias /srv/store/media/;" in text
     assert "location /preseed/ {" in text
