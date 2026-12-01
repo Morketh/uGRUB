@@ -209,32 +209,21 @@ $ cp -rf grub/* /path/to/USB/boot/grub
 ```
 > Replace `path/to/usb` with path your USB mounted on. You can get that with `lsblk` command.
 
-- Get the UUID of your USB drive
+- Confirm the MULTIBOOT filesystem label exists. The template finds the media
+  by label, so there is no UUID to edit:
 ```
 $ sudo blkid
-/dev/sdX1: ... UUID="B17C-FEDA" ...
+/dev/sdX3: ... LABEL="MULTIBOOT" ...
 ```
 
-- Now, Edit the `grub.cfg` file you copied on the USB drive using your favorite text editor
+- Add menu entries. Either let the generator write the whole configuration:
 ```
-$ vim /path/to/usb/boot/grub/grub.cfg
+$ ugrpc provision build-menu --target usb
 ```
-
-- Replace every instance of `YOUR_UUID` with the UUID of your USB drive. eg:
-```
-...
-else
-  search --no-floppy --fs-uuid --set=root YOUR_UUID
-fi
-...
-```
-```
-...
-else
-  search --no-floppy --fs-uuid --set=root B17C-FEDA
-fi
-...
-```
+  or append entries to the copied `grub.cfg` by hand (see below). If you repartition
+  by hand, format the data partition with `mkfs.ext4 -L MULTIBOOT`; any other
+  label means the template falls back to the device GRUB was loaded from and
+  prints a warning on screen.
 
 ### Menu Entries
 
