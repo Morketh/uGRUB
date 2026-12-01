@@ -8,7 +8,7 @@ import pytest
 
 from helpers import ingest, preseed_documents
 from provisioning.deployment.base import Artifact, DeploymentPlan
-from provisioning.deployment.pxe import NetworkOptions, PxeBackend
+from provisioning.deployment.pxe import HttpPaths, NetworkOptions, PxeBackend
 from provisioning.deployment.usb import PARTITIONS, UsbBackend
 from provisioning.errors import ValidationError
 from provisioning.grub.generate import GrubOptions
@@ -143,6 +143,49 @@ def test_pxe_plan_writes_preseed_and_tftp_manifest(workspace: Workspace, debian_
     assert "preseed/collective-server.cfg" in destinations
     assert "generated/pxe/grub/grub.cfg" in destinations
     assert "generated/pxe/tftp-manifest.txt" in destinations
+
+
+def test_pxe_plan_generates_http_config_for_the_store(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(
+        model_for(record, registry, rules, "pxe"),
+        GrubOptions(),
+        http_paths=HttpPaths(root="/srv/store", media_prefix="/media", preseed_prefix="/preseed", iso_root="/srv/iso", iso_prefix="/iso"),
+        preseed_documents=preseed_documents(registry),
+    )
+    nginx = next(artifact for artifact in plan.artifacts if artifact.relative_path == "generated/pxe/nginx.conf")
+    text = nginx.content or ""
+    assert "listen 80;" in text
+    assert "location /media/ {" in text
+    assert "alias /srv/store/media/;" in text
+    assert "location /preseed/ {" in text
+    assert "alias /srv/store/preseed/;" in text
+    assert "location /iso/ {" in text
+    assert "alias /srv/iso/;" in text
+    assert "location = /healthz {" in text
+    assert "return 404;" in text
+
+
+def test_http_config_omits_the_iso_location_without_a_source_repository(
+    workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry
+) -> None:
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(
+        model_for(record, registry, rules, "pxe"),
+        GrubOptions(),
+        http_paths=HttpPaths(root="/srv/store"),
+        preseed_documents=preseed_documents(registry),
+    )
+    nginx = next(artifact for artifact in plan.artifacts if artifact.relative_path == "generated/pxe/nginx.conf")
+    text = nginx.content or ""
+    assert "/media/" in text
+    assert "location /iso/ {" not in text
+
+
+def test_http_paths_normalise_trailing_slashes() -> None:
+    paths = HttpPaths(root="/srv/store/", media_prefix="/media/", preseed_prefix="/preseed/", iso_root="/srv/iso/", iso_prefix="/iso/")
+    assert (paths.root, paths.media_prefix, paths.preseed_prefix) == ("/srv/store", "/media", "/preseed")
+    assert (paths.iso_root, paths.iso_prefix) == ("/srv/iso", "/iso")
 
 
 def test_pxe_plan_detects_missing_media_in_http_root(

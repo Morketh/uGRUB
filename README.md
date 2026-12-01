@@ -485,6 +485,8 @@ silent fallback.
 | `[http] base` | `192.168.2.104:8080` | HTTP origin (host:port, no scheme) the PXE menus and preseed URLs point at |
 | `[http] media_prefix` | `/media` | HTTP path the staged media is served under |
 | `[http] preseed_prefix` | `/preseed` | HTTP path composed preseed files are served under |
+| `[http] root` | `/srv/ugrub` | container path the content store is mounted at |
+| `[http] iso_root` | `/srv/iso` | container path the source ISO repository is mounted at |
 | `[tftp] server` | `192.168.2.104` | address advertised to clients as the TFTP server |
 | `[network] interface` | `vmbr0` | server interface on the provisioning segment |
 | `[network] network` | `192.168.2.0` | network address for the dnsmasq proxy-DHCP range |
@@ -769,11 +771,13 @@ result before any menu can reference it.
 ### PXE
 
 The `pxe/` directory holds a three service compose stack that is never started by
-`ugrpc`: `http` (media, preseed, network GRUB menu), `tftp` (bootloader payloads)
-and `dnsmasq` (proxy DHCP, `dhcp-range=...,proxy`, no leases). Each service has
-its own container name and configuration, so
-`docker compose up -d --no-deps <service>` changes exactly one of them. See
-`pxe/README.md`.
+`ugrpc`: `http` (nginx serving media, preseed and the network GRUB menu), `tftp`
+(bootloader payloads) and `dnsmasq` (proxy DHCP, `dhcp-range=...,proxy`, no
+leases). The HTTP server block is generated from `config/pxe.toml` into
+`generated/pxe/nginx.conf`, so the URL prefixes in the menus and the locations
+nginx serves come from one place. Each service has its own container name and
+configuration, so `docker compose up -d --no-deps <service>` changes exactly one
+of them. See `pxe/README.md`.
 
 Network boot support is decided per image from evidence, not assumed: live media
 needs its root filesystem (`--with-live-root`) and images whose kernel lives

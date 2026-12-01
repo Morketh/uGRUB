@@ -4,9 +4,23 @@ Three services, one compose project, independent lifecycles:
 
 | Service | Container | Network | Purpose |
 |---|---|---|---|
-| `http` | `ugrub-http` | bridge, port 8080 | Serves media, preseed files and the network GRUB menu. |
+| `http` | `ugrub-http` | bridge, port 8080 | nginx serving media, preseed files and the network GRUB menu. |
 | `tftp` | `ugrub-tftp` | host | Serves the bootloader payloads (69/udp). |
 | `dnsmasq` | `ugrub-dnsmasq` | host | Proxy DHCP: injects boot options, never allocates leases. |
+
+The HTTP service runs upstream `nginx:stable-alpine` with the server block the
+control plane generates at `generated/pxe/nginx.conf`; that file is the only
+source of truth for roots and URL prefixes, so changing `[http] root`,
+`[http] iso_root` or the prefixes in `config/pxe.toml` and re-running
+`ugrpc provision deploy --target pxe` is how the service is reconfigured.
+Locations served:
+
+| URL prefix | Container path | Content |
+|---|---|---|
+| `/media/` | `<root>/media/` | extracted kernels, initrds and copy-mode images |
+| `/preseed/` | `<root>/preseed/` | composed unattended configuration |
+| `/iso/` | `<iso_root>/` | original ISO repository, only when `[sources]` is set |
+| `/healthz` | - | `200 ok`, used by the container healthcheck |
 
 ## Content store
 
@@ -26,6 +40,7 @@ $UGRUB_STORE/
 ├── generated/pxe/{bios,uefi}/grub.cfg          network boot menus
 ├── generated/pxe/grub/grub.cfg                 TFTP-side chainload config
 ├── generated/pxe/dnsmasq.conf                  proxy DHCP configuration
+├── generated/pxe/nginx.conf                    HTTP service configuration
 └── tftp/                                       bootloader payloads (see manifest)
 ```
 

@@ -11,7 +11,7 @@ from provisioning.api.application import ProvisioningApplication
 from provisioning.api.models import DeploymentPlanView, StepView
 from provisioning.api.profiles import ProfileService
 from provisioning.deployment.base import DeploymentPlan
-from provisioning.deployment.pxe import NetworkOptions, PxeBackend
+from provisioning.deployment.pxe import HttpPaths, NetworkOptions, PxeBackend
 from provisioning.deployment.usb import UsbBackend
 from provisioning.errors import ValidationError
 from provisioning.grub.generate import GrubOptions, render_network_config, render_removable_config
@@ -75,6 +75,25 @@ def network_options(app: ProvisioningApplication, options: GrubOptions) -> Netwo
     )
 
 
+def http_paths(app: ProvisioningApplication) -> HttpPaths:
+    """Return the paths and prefixes the HTTP service exposes.
+
+    Args:
+        app: Application service supplying ``config/pxe.toml``.
+
+    Returns:
+        Container paths and URL prefixes for the generated HTTP configuration.
+    """
+    settings = app.settings
+    return HttpPaths(
+        root=settings.store_root,
+        media_prefix=settings.media_prefix,
+        preseed_prefix=settings.preseed_prefix,
+        iso_root=settings.iso_root,
+        iso_prefix=settings.sources_http_prefix,
+    )
+
+
 class MenuService:
     """Menu generation, previews and deployment plans."""
 
@@ -135,6 +154,7 @@ class MenuService:
                 model,
                 options,
                 network=network_options(self.app, options),
+                http_paths=http_paths(self.app),
                 preseed_documents=documents,
                 http_root=self.app.workspace.root,
             )

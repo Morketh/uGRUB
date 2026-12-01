@@ -8,6 +8,11 @@
 base = "192.168.2.104:8080"
 media_prefix = "/media"
 preseed_prefix = "/preseed"
+# Paths inside the HTTP container. The deployment mounts the content store and
+# the ISO repository here; the generated nginx.conf aliases the prefixes above
+# onto them.
+root = "/srv/ugrub"
+iso_root = "/srv/iso"
 
 [tftp]
 server = "192.168.2.104"

@@ -62,8 +62,10 @@ linux  (http,192.168.2.104:8080)/media/pxe/.../payload/vmlinuz        boot=live 
 ```
 
 The HTTP container must mount the repository read-only as well, for example
-`- /mnt/nas/iso:/srv/iso:ro` with `iso_prefix = "/iso"`. That is host
-configuration and is not changed by this project.
+`- /mnt/nas/iso:/srv/iso:ro`. The generated `generated/pxe/nginx.conf` aliases
+`[sources] http_prefix` onto `[http] iso_root`, so the URL a menu emits and the
+location nginx serves are configured in one place; installing the container
+mount remains host configuration.
 
 ## Installer source requirements
 

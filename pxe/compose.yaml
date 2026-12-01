@@ -4,22 +4,32 @@
 # `docker compose up -d --no-deps <service>` changes exactly one of them.
 # Nothing here is started by ugrpc; review the generated configuration first.
 #
-# Content store: mount the NFS export at UGRUB_STORE (default /srv/nfs/ugrub),
-# which must contain the workspace produced by `ugrpc provision deploy --target pxe`.
+# Content store: mount the NFS export (or the workspace directory) at UGRUB_STORE
+# (default /srv/nfs/ugrub). It must contain the workspace produced by
+# `ugrpc provision deploy --target pxe`, including generated/pxe/nginx.conf.
+#
+# The HTTP service mounts the store at the path named by [http] root in
+# config/pxe.toml (default /srv/ugrub) and the source ISO repository at
+# [http] iso_root (default /srv/iso). The generated nginx.conf aliases the URL
+# prefixes the menus use - /media, /preseed and the optional /iso - onto them.
 
 name: ugrub-pxe
 
 services:
   http:
-    build: ./http
+    image: nginx:stable-alpine
     container_name: ugrub-http
     restart: unless-stopped
     ports:
-      - "${UGRUB_HTTP_PORT:-8080}:8080"
+      - "${UGRUB_HTTP_PORT:-8080}:80"
     volumes:
-      - "${UGRUB_STORE:-/srv/nfs/ugrub}:/srv:ro"
+      - "${UGRUB_STORE:-/srv/nfs/ugrub}:/srv/ugrub:ro"
+      - "${UGRUB_ISO:-/srv/nfs/iso}:/srv/iso:ro"
+      # Authoritative server configuration, produced by the control plane:
+      #   ugrpc provision deploy --target pxe
+      - "${UGRUB_STORE:-/srv/nfs/ugrub}/generated/pxe/nginx.conf:/etc/nginx/conf.d/default.conf:ro"
     healthcheck:
-      test: ["CMD", "python3", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8080/', timeout=3).status < 500 else 1)"]
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
