@@ -14,7 +14,7 @@ from provisioning.api.models import DeploymentPlanView, OperationRecord
 from provisioning.api.profiles import ProfileService
 from provisioning.api.pxe import PxeService
 from provisioning.api.usb import UsbService
-from provisioning.errors import ProvisioningError, ValidationError
+from provisioning.errors import DuplicateMediaError, ProvisioningError, ValidationError
 from usb_fixtures import FakeRunner, disk, lsblk_document, partition, system_probe
 
 
@@ -265,3 +265,82 @@ def test_media_identifier_is_stable(monkeypatch, repo_root: Path) -> None:  # no
 
     metadata = SimpleNamespace(distro="Debian", version="13.3.0", arch="amd64")
     assert media_identifier(metadata) == "debian-13.3.0-amd64"
+
+
+def test_media_identifier_disambiguates_editions(repo_root: Path, ubuntu_desktop_iso: Path, ubuntu_server_iso: Path) -> None:
+    from provisioning.media.detect import ClassificationRules, classify
+    from provisioning.media.inspect import inspect_iso
+
+    rules = ClassificationRules.load(repo_root / "config")
+    desktop = media_identifier(classify(inspect_iso(ubuntu_desktop_iso), rules))
+    server = media_identifier(classify(inspect_iso(ubuntu_server_iso), rules))
+    assert desktop == "ubuntu-24.04.4-desktop-amd64"
+    assert server == "ubuntu-24.04.4-server-amd64"
+
+
+def test_media_identifier_keeps_ids_without_an_edition(
+    repo_root: Path,
+    debian_iso: Path,
+    kali_iso: Path,
+    ubuntu_24043_iso: Path,
+    ubuntu_2510_iso: Path,
+) -> None:
+    from provisioning.media.detect import ClassificationRules, classify
+    from provisioning.media.inspect import inspect_iso
+
+    rules = ClassificationRules.load(repo_root / "config")
+    identifiers = {path.name: media_identifier(classify(inspect_iso(path), rules)) for path in (debian_iso, kali_iso, ubuntu_24043_iso, ubuntu_2510_iso)}
+    assert identifiers[debian_iso.name] == "debian-13.3.0-amd64"
+    assert identifiers[kali_iso.name] == "kali-2025.2-amd64"
+    assert identifiers[ubuntu_24043_iso.name] == "ubuntu-24.04.3-amd64"
+    assert identifiers[ubuntu_2510_iso.name] == "ubuntu-25.10-amd64"
+
+
+def test_media_identifier_is_repeatable(repo_root: Path, ubuntu_desktop_iso: Path) -> None:
+    from provisioning.media.detect import ClassificationRules, classify
+    from provisioning.media.inspect import inspect_iso
+
+    rules = ClassificationRules.load(repo_root / "config")
+    first = media_identifier(classify(inspect_iso(ubuntu_desktop_iso), rules))
+    second = media_identifier(classify(inspect_iso(ubuntu_desktop_iso), rules))
+    assert first == second == "ubuntu-24.04.4-desktop-amd64"
+
+
+def test_both_ubuntu_editions_coexist_and_stage_separately(
+    repo_root: Path,
+    tmp_path: Path,
+    ubuntu_desktop_iso: Path,
+    ubuntu_server_iso: Path,
+) -> None:
+    app = application(repo_root, tmp_path)
+    service = MediaService(app)
+    desktop = service.add(ubuntu_desktop_iso, ("usb",))
+    server = service.add(ubuntu_server_iso, ("usb",))
+
+    assert desktop.media_id == "ubuntu-24.04.4-desktop-amd64"
+    assert server.media_id == "ubuntu-24.04.4-server-amd64"
+    views = {view.media_id: view for view in service.views()}
+    assert sorted(views) == ["ubuntu-24.04.4-desktop-amd64", "ubuntu-24.04.4-server-amd64"]
+
+    desktop_dir = app.workspace.media_dir("usb", "production", "debian") / desktop.media_id
+    server_dir = app.workspace.media_dir("usb", "production", "debian") / server.media_id
+    assert desktop_dir != server_dir
+    assert (desktop_dir / ubuntu_desktop_iso.name).is_file()
+    assert (server_dir / ubuntu_server_iso.name).is_file()
+    assert views[desktop.media_id].usb_path == f"images/production/debian/{desktop.media_id}"
+    assert views[server.media_id].usb_path == f"images/production/debian/{server.media_id}"
+    assert views[desktop.media_id].name == "Ubuntu 24.04.4 Desktop"
+    assert views[server.media_id].name == "Ubuntu 24.04.4 Server"
+
+    with pytest.raises(DuplicateMediaError):
+        service.add(ubuntu_desktop_iso, ("usb",))
+
+
+def test_editions_render_as_distinct_menu_entries(repo_root: Path, tmp_path: Path, ubuntu_desktop_iso: Path, ubuntu_server_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    service = MediaService(app)
+    service.add(ubuntu_desktop_iso, ("usb",))
+    service.add(ubuntu_server_iso, ("usb",))
+    text = MenuService(app).preview("usb", "uefi", grub_options(app))
+    assert "Ubuntu 24.04.4 Desktop" in text
+    assert "Ubuntu 24.04.4 Server" in text

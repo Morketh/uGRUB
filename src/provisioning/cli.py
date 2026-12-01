@@ -116,6 +116,7 @@ def cmd_inspect(args: argparse.Namespace) -> int:
             "label": metadata.label,
             "version": metadata.version,
             "arch": metadata.arch,
+            "edition": metadata.edition,
             "handler": metadata.handler,
             "bios": metadata.bios,
             "uefi": metadata.uefi,

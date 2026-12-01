@@ -92,8 +92,18 @@ def payload_map(image: IsoImage, handler: str, family: str, with_live_root: bool
 
 
 def media_identifier(metadata: MediaMetadata) -> str:
-    """Return a stable identifier for a classification result."""
-    return f"{metadata.distro}-{metadata.version}-{metadata.arch}".replace("/", "-").lower()
+    """Return a stable identifier for a classification result.
+
+    The identifier is ``distro-version-edition-arch``; the edition segment is
+    present only when classification matched an edition rule, so media without a
+    product variant keeps the legacy ``distro-version-arch`` form.
+    """
+    parts = [str(metadata.distro), str(metadata.version)]
+    edition = str(getattr(metadata, "edition", "") or "")
+    if edition:
+        parts.append(edition)
+    parts.append(str(metadata.arch))
+    return "-".join(parts).replace("/", "-").lower()
 
 
 def deployment_path(target: str, category: str, family: str, media_id: str) -> str:
@@ -237,14 +247,18 @@ class MediaService:
             raise DuplicateMediaError(f"media {media_id} is already registered; pass overwrite to replace it")
 
         profiles = tuple(profile.id for profile in self.app.registry.for_family(metadata.family))
+        name_parts = [metadata.label, metadata.version]
+        if metadata.edition:
+            name_parts.append(metadata.edition.title())
         record = MediaRecord(
             media_id=media_id,
-            name=name or f"{metadata.label} {metadata.version}".strip(),
+            name=name or " ".join(part for part in name_parts if part),
             category=metadata.category,
             family=metadata.family,
             distro=metadata.distro,
             version=metadata.version,
             arch=metadata.arch,
+            edition=metadata.edition,
             handler=metadata.handler,
             iso_filename=Path(iso_path).name,
             iso_size=inspection.size_bytes,

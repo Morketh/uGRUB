@@ -51,14 +51,18 @@ def ingest(
     payloads = payload_map(image, metadata.handler, metadata.family, with_live_root)
     media_id = media_identifier(metadata)
     profiles = [profile.id for profile in registry.for_family(metadata.family)]
+    name_parts = [metadata.label, metadata.version]
+    if metadata.edition:
+        name_parts.append(metadata.edition.title())
     record = MediaRecord(
         media_id=media_id,
-        name=f"{metadata.label} {metadata.version}".strip(),
+        name=" ".join(part for part in name_parts if part),
         category=metadata.category,
         family=metadata.family,
         distro=metadata.distro,
         version=metadata.version,
         arch=metadata.arch,
+        edition=metadata.edition,
         handler=metadata.handler,
         iso_filename=image.path.name,
         iso_size=image.size,

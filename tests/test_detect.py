@@ -83,3 +83,29 @@ def test_unknown_category_override_is_rejected(unknown_iso: Path, rules: Classif
 def test_unattended_requires_debian_family(rhel_iso: Path, rules: ClassificationRules) -> None:
     result = classify(inspect_iso(rhel_iso), rules, unattended_profiles=("collective-server",))
     assert result.unattended is False
+
+
+def test_ubuntu_editions_are_distinguished(ubuntu_desktop_iso: Path, ubuntu_server_iso: Path, rules: ClassificationRules) -> None:
+    desktop = classify(inspect_iso(ubuntu_desktop_iso), rules)
+    server = classify(inspect_iso(ubuntu_server_iso), rules)
+    assert (desktop.distro, desktop.edition) == ("ubuntu", "desktop")
+    assert (server.distro, server.edition) == ("ubuntu", "server")
+    assert desktop.version == server.version == "24.04.4"
+    assert desktop.arch == server.arch == "amd64"
+    assert desktop.handler == server.handler == "casper_live"
+
+
+def test_ubuntu_without_edition_evidence_has_no_edition(ubuntu_24043_iso: Path, ubuntu_2510_iso: Path, rules: ClassificationRules) -> None:
+    assert classify(inspect_iso(ubuntu_24043_iso), rules).edition == ""
+    assert classify(inspect_iso(ubuntu_2510_iso), rules).edition == ""
+
+
+def test_distros_without_edition_rules_have_no_edition(debian_iso: Path, kali_iso: Path, rules: ClassificationRules) -> None:
+    assert classify(inspect_iso(debian_iso), rules).edition == ""
+    assert classify(inspect_iso(kali_iso), rules).edition == ""
+
+
+def test_explicit_override_keeps_edition_detection(ubuntu_server_iso: Path, rules: ClassificationRules) -> None:
+    result = classify(inspect_iso(ubuntu_server_iso), rules, distro="ubuntu")
+    assert result.distro == "ubuntu"
+    assert result.edition == "server"

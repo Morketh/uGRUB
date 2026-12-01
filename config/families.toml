@@ -46,6 +46,17 @@ label = "Ubuntu"
 volume = ["^ubuntu"]
 markers = ["casper/vmlinuz"]
 
+# Ubuntu ships several products for one version and architecture. Each edition is
+# an ordered rule; the first one whose `volume` patterns match the ISO volume
+# identifier or file name becomes the edition segment of the media id. Editions
+# are only declared where the images differ but product version and architecture
+# do not, so distributions without product variants keep their short ids.
+[distros.ubuntu.editions.desktop]
+volume = ["(^|[-_ ])desktop([-_ ]|$)"]
+
+[distros.ubuntu.editions.server]
+volume = ["ubuntu[-_ ]server", "(^|[-_ ])live[-_ ]?server([-_ ]|$)"]
+
 [distros.kali]
 family = "debian"
 category = "security"

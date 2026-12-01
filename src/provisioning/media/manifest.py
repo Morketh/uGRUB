@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from provisioning.errors import ValidationError
 TARGETS = ("usb", "pxe")
 ISO_MODES = ("copy", "reference")
 REQUIRED_TEXT_FIELDS = ("media_id", "name", "category", "family", "distro", "version", "arch", "handler", "iso_filename")
+EDITION_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
 @dataclass
@@ -101,6 +103,8 @@ class MediaRecord:
         distro: Distribution slug.
         version: Version string.
         arch: Architecture string.
+        edition: Product edition slug, empty when the distribution has no
+            edition distinction.
         handler: Layout adapter used to reach boot payloads.
         iso_filename: Source ISO filename.
         iso_size: Source ISO size in bytes.
@@ -120,6 +124,7 @@ class MediaRecord:
     arch: str
     handler: str
     iso_filename: str
+    edition: str = ""
     iso_size: int = 0
     sha256: str = ""
     capabilities: BootCapabilities = field(default_factory=BootCapabilities)
@@ -160,6 +165,7 @@ class MediaRecord:
             arch=str(data["arch"]),
             handler=str(data["handler"]),
             iso_filename=str(data["iso_filename"]),
+            edition=str(data.get("edition", "")),
             iso_size=int(data.get("iso_size", 0)),
             sha256=str(data.get("sha256", "")),
             capabilities=capabilities,
@@ -179,6 +185,8 @@ class MediaRecord:
             problems.append(f"unknown category {self.category!r}; known: {', '.join(sorted(categories))}")
         if self.sha256 and (len(self.sha256) != 64 or any(c not in "0123456789abcdef" for c in self.sha256.lower())):
             problems.append(f"invalid sha256: {self.sha256!r}")
+        if self.edition and not EDITION_SLUG.fullmatch(self.edition):
+            problems.append(f"invalid edition slug: {self.edition!r}; expected lowercase segments separated by single dashes")
         if self.iso_size < 0:
             problems.append("negative iso_size")
         problems.extend(self.capabilities.validate())

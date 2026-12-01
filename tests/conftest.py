@@ -110,6 +110,38 @@ def ubuntu_iso(media_dir: Path) -> Path:
     )
 
 
+CASPER_FILES = {
+    "casper/vmlinuz": b"kernel",
+    "casper/initrd": b"initrd",
+    "efi/boot/bootx64.efi": b"efi",
+    "isolinux/isolinux.bin": b"bios",
+}
+
+
+@pytest.fixture(scope="session")
+def ubuntu_desktop_iso(media_dir: Path) -> Path:
+    """Ubuntu Desktop 24.04.4: edition evidence in the file name."""
+    return build_iso(media_dir / "ubuntu-24.04.4-desktop-amd64.iso", "Ubuntu 24.04.4 LTS amd64", dict(CASPER_FILES))
+
+
+@pytest.fixture(scope="session")
+def ubuntu_server_iso(media_dir: Path) -> Path:
+    """Ubuntu Server 24.04.4: edition evidence in the volume identifier."""
+    return build_iso(media_dir / "ubuntu-24.04.4-live-server-amd64.iso", "Ubuntu-Server 24.04.4 LTS amd64", dict(CASPER_FILES))
+
+
+@pytest.fixture(scope="session")
+def ubuntu_24043_iso(media_dir: Path) -> Path:
+    """Ubuntu 24.04.3 media published without edition evidence in its name."""
+    return build_iso(media_dir / "ubuntu-24.04.3-amd64.iso", "Ubuntu 24.04.3 LTS amd64", dict(CASPER_FILES))
+
+
+@pytest.fixture(scope="session")
+def ubuntu_2510_iso(media_dir: Path) -> Path:
+    """Ubuntu 25.10 media published without edition evidence in its name."""
+    return build_iso(media_dir / "ubuntu-25.10-amd64.iso", "Ubuntu 25.10 amd64", dict(CASPER_FILES))
+
+
 @pytest.fixture(scope="session")
 def rhel_iso(media_dir: Path) -> Path:
     """RHEL install layout."""

@@ -117,3 +117,25 @@ def test_for_target_filters_staged_only() -> None:
     manifest.add(make_record())
     assert [record.media_id for record in manifest.for_target("usb")] == ["debian-13.3.0-amd64"]
     assert manifest.for_target("pxe") == []
+
+
+def test_edition_roundtrip(tmp_path: Path) -> None:
+    manifest = MediaManifest()
+    manifest.add(make_record(media_id="ubuntu-24.04.4-server-amd64", edition="server"))
+    path = tmp_path / "media.json"
+    manifest.save(path)
+    reloaded = MediaManifest.load(path)
+    assert reloaded.records["ubuntu-24.04.4-server-amd64"].edition == "server"
+
+
+def test_records_without_an_edition_load_unchanged() -> None:
+    data = make_record().to_dict()
+    data.pop("edition")
+    record = MediaRecord.from_dict(data)
+    assert record.edition == ""
+    assert record.media_id == "debian-13.3.0-amd64"
+
+
+def test_invalid_edition_slug_is_rejected() -> None:
+    problems = make_record(edition="../etc").validate()
+    assert any("invalid edition slug" in problem for problem in problems)

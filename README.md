@@ -529,6 +529,26 @@ marker-only match and the number of marker hits breaks ties. Shipped rules cover
 which `validate` and menu generation report rather than render. Adding a
 distribution is a rule block here, not a code change.
 
+A distribution that ships several products for one version and architecture
+declares them under `editions`, so the media identifier can tell the products
+apart:
+
+```toml
+[distros.ubuntu.editions.desktop]
+volume = ["(^|[-_ ])desktop([-_ ]|$)"]
+
+[distros.ubuntu.editions.server]
+volume = ["ubuntu[-_ ]server", "(^|[-_ ])live[-_ ]?server([-_ ]|$)"]
+```
+
+Edition rules are ordered; the first one whose patterns match the volume
+identifier or file name supplies the `edition` segment of the media id and the
+record, so Ubuntu 24.04.4 Desktop and Server register as
+`ubuntu-24.04.4-desktop-amd64` and `ubuntu-24.04.4-server-amd64` instead of
+colliding. Distributions without edition rules keep the short
+`distro-version-arch` identifier, and a record whose evidence matches no
+edition keeps it too.
+
 #### `config/media-categories.toml`
 
 One table per top-level menu section. `label` is what GRUB shows, `order` sets

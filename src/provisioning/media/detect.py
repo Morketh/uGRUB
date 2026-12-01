@@ -148,6 +148,8 @@ class MediaMetadata:
         usb: Whether the image can be deployed to USB.
         pxe: Whether the image can be deployed to PXE.
         unattended: Whether an unattended profile can be applied.
+        edition: Product edition slug from the matched rule, empty when the
+            distribution has no edition distinction.
         notes: Detection evidence and caveats.
     """
 
@@ -163,12 +165,16 @@ class MediaMetadata:
     usb: bool
     pxe: bool
     unattended: bool
+    edition: str = ""
     notes: tuple[str, ...] = ()
 
     def describe(self) -> str:
         """Return a one line human readable summary."""
-        firmware = "+".join(name for name, ok in (("bios", self.bios), ("uefi", self.uefi)) if ok) or "no-firmware"
-        return f"{self.label} {self.version} ({self.arch}) [{self.family}/{self.category}] {self.handler} {firmware}"
+        name = f"{self.label} {self.version}".strip()
+        if self.edition:
+            name = f"{name} {self.edition.title()}"
+        firmware = "+".join(label for label, ok in (("bios", self.bios), ("uefi", self.uefi)) if ok) or "no-firmware"
+        return f"{name} ({self.arch}) [{self.family}/{self.category}] {self.handler} {firmware}"
 
 
 def classify(
@@ -243,6 +249,7 @@ def classify(
 
     version = _detect_version(image, matched)
     arch = _detect_arch(image)
+    edition = _detect_edition(image, matched)
 
     return MediaMetadata(
         distro=resolved_distro,
@@ -257,6 +264,7 @@ def classify(
         usb=usb,
         pxe=pxe,
         unattended=bool(unattended_profiles) and resolved_family == "debian" and pxe,
+        edition=edition,
         notes=tuple(notes),
     )
 
@@ -366,3 +374,34 @@ def _detect_arch(image: IsoImage) -> str:
         if pattern.search(haystack):
             return name
     return "unknown"
+
+
+def _detect_edition(image: IsoImage, matched: dict[str, Any] | None) -> str:
+    """Return the edition slug declared by the matched distribution rule.
+
+    An edition is an optional, ordered table of rules under ``editions`` in a
+    distribution rule. Each rule matches its ``volume`` patterns against the same
+    evidence used for distribution detection - the ISO volume identifier and the
+    source file name - so a product variant is recognised from the image itself
+    rather than from a display name. The first matching rule wins; distributions
+    without edition rules stay unsuffixed.
+    """
+    if matched is None:
+        return ""
+    editions = matched.get("editions", {})
+    if not isinstance(editions, dict):
+        return ""
+    evidence = f"{image.volume_id} {image.path.name}".lower()
+    for edition, rule in editions.items():
+        if not isinstance(rule, dict):
+            continue
+        patterns = [str(pattern) for pattern in rule.get("volume", [])]
+        for pattern in patterns:
+            if re.search(pattern, evidence, re.IGNORECASE):
+                return _slug(str(edition))
+    return ""
+
+
+def _slug(value: str) -> str:
+    """Return a lower-case slug safe to use as a media identifier segment."""
+    return re.sub(r"[^a-z0-9]+", "-", value.strip().lower()).strip("-")
