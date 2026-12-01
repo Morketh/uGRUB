@@ -430,9 +430,28 @@ for. USB partitioning is never automated: `deploy --target usb` prints the
 `fdisk`/`mkfs`/`grub-install` commands and only writes files into a mount you
 supply with `--destination`.
 
-The legacy script in `support_scripts/create_MBUSB.py` is untouched and still
-works; `tests/test_usb_regression.py` asserts that the new backend describes the
-same partition layout, labels and GRUB installation targets.
+### USB hardware
+
+Writing a stick is a separate, gated operation:
+
+```sh
+pdm run ugrpc provision usb-discover                  # read-only inventory
+pdm run ugrpc provision usb-inspect --device /dev/sdb # identity + safety report
+pdm run ugrpc provision usb-plan --device /dev/sdb    # full destructive plan
+sudo pdm run ugrpc provision deploy --target usb --device /dev/sdb --execute
+```
+
+The three-partition layout (300 MiB EFI, 500 MiB SHARED, remainder MULTIBOOT),
+both `grub-install` targets and the theme deployment live in
+`src/provisioning/deployment/usb_device/`; there is no second implementation.
+Execution requires a confirmation token derived from the device's model,
+capacity and serial, is refused for system disks, active swap, mounted
+partitions, stacked devices and unstable identities, and revalidates that
+identity before every destructive phase. Menu UUIDs come from `blkid` after
+formatting, never from a guess.
+
+See `docs/usb-provisioning.md` for the safety gate table, the failure report
+format and the manual hardware validation procedure (not yet performed).
 
 ### Menu model
 
