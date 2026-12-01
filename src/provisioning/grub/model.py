@@ -41,6 +41,9 @@ class MenuEntry:
         kernel: In-image kernel path.
         initrd: In-image initrd path, empty when the distribution has none.
         args: Kernel arguments for this entry.
+        group: Submenu the entry belongs to, empty when it sits directly in
+            its distribution menu. Entries sharing a group are rendered as one
+            submenu instead of a run of long labels.
     """
 
     label: str
@@ -50,6 +53,7 @@ class MenuEntry:
     kernel: str
     initrd: str
     args: tuple[str, ...] = ()
+    group: str = ""
 
 
 @dataclass
@@ -204,6 +208,7 @@ def build_menu_model(
                         kernel=kernel,
                         initrd=initrd,
                         args=_unattended_args(record, profile, target),
+                        group=UNATTENDED_LABEL,
                     )
                 )
 

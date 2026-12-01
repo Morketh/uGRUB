@@ -24,8 +24,8 @@ def test_same_manifest_renders_both_targets(workspace: Workspace, debian_iso: Pa
     assert usb.entry_count == pxe.entry_count
     assert [category.category for category in usb.categories] == [category.category for category in pxe.categories]
 
-    usb_text = render_removable_config(usb, GrubOptions(), "uefi").text
-    pxe_text = render_network_config(pxe, GrubOptions(), "uefi").text
+    usb_text = render_removable_config(usb, GrubOptions(), "uefi").combined_text()
+    pxe_text = render_network_config(pxe, GrubOptions(), "uefi").combined_text()
     assert usb_text.count("menuentry") == pxe_text.count("menuentry")
     assert "/images/production/debian" in usb_text
     assert "/media/pxe/production/debian" in pxe_text
@@ -63,8 +63,8 @@ def test_registry_profiles_render_in_both_targets(workspace: Workspace, debian_i
     record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
     manifest = MediaManifest()
     manifest.add(record)
-    usb_text = render_removable_config(build_menu_model(list(manifest.records.values()), registry, rules, "usb"), GrubOptions(), "bios").text
-    pxe_text = render_network_config(build_menu_model(list(manifest.records.values()), registry, rules, "pxe"), GrubOptions(), "bios").text
+    usb_text = render_removable_config(build_menu_model(list(manifest.records.values()), registry, rules, "usb"), GrubOptions(), "bios").combined_text()
+    pxe_text = render_network_config(build_menu_model(list(manifest.records.values()), registry, rules, "pxe"), GrubOptions(), "bios").combined_text()
     for profile_id in registry.ids():
         assert f"boot/grub/preseed/{profile_id}.cfg" in usb_text
         assert f"/preseed/{profile_id}.cfg" in pxe_text

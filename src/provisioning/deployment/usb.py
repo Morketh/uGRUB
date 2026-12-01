@@ -77,6 +77,14 @@ class UsbBackend(DeploymentTarget):
             )
 
         plan.artifacts.append(Artifact(relative_path="boot/grub/grub.cfg", content=uefi.text, description="GRUB config installed at /boot/grub/grub.cfg"))
+        for relative, content in sorted(uefi.files.items()):
+            plan.artifacts.append(
+                Artifact(
+                    relative_path=f"boot/grub/{relative}",
+                    content=content,
+                    description="GRUB menu level",
+                )
+            )
 
         if theme_source is not None:
             theme_dir = Path(theme_source) / options.theme

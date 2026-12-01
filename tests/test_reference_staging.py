@@ -233,7 +233,7 @@ def test_pxe_menu_fetches_the_original_iso_when_served(tmp_path: Path, kali_iso:
     registry = ProfileRegistry.load(repo_root)
     model = build_menu_model([record], registry, rules, "pxe")
     options = GrubOptions(iso_base_url="http://192.168.2.104:8080/iso", iso_mount=str(kali_iso.parent))
-    text = render_network_config(model, options, "uefi").text
+    text = render_network_config(model, options, "uefi").combined_text()
     assert f"fetch=http://192.168.2.104:8080/iso/{kali_iso.name}" in text
 
 

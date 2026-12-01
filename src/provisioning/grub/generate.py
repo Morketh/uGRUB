@@ -4,6 +4,11 @@ Two renderers exist because the two targets genuinely differ: removable media
 addresses files through the firmware device and filesystem UUIDs, while network
 boot addresses them through HTTP from a fixed server. Both consume the same
 :class:`~provisioning.grub.model.MenuModel`.
+
+Both emit a *menu tree* rather than one flat file. Every nested menu is written
+to its own configuration file and reached with GRUB's ``configfile``, which is
+what makes the "Back" and "Main Menu" navigation entries able to return to the
+real parent level instead of always reloading the top-level menu.
 """
 
 from __future__ import annotations
@@ -13,9 +18,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from provisioning.errors import ValidationError
-from provisioning.grub.model import UNATTENDED_LABEL, CategoryNode, DistroNode, MenuEntry, MenuModel
+from provisioning.grub.model import DistroNode, MenuEntry, MenuModel
 
 TEMPLATE_DIR = Path(__file__).parent / "templates"
+MENU_DIR = "menu"
+NAV_BACK = "Back"
+NAV_MAIN = "Main Menu"
 THEME_FONTS = (
     "dejavu_32.pf2",
     "dejavu_sans_12.pf2",
@@ -77,15 +85,38 @@ class GrubOptions:
 
 
 @dataclass
+class MenuNode:
+    """One menu level of the rendered hierarchy.
+
+    Attributes:
+        key: Stable slug identifying the level; empty for the top-level menu.
+        label: Display label of the level, empty for the top-level menu.
+        klass: GRUB ``--class`` token used by the theme.
+        parent: Key of the enclosing level, ``None`` for the top-level menu.
+        entries: Boot entries shown directly at this level.
+        children: Nested levels shown as submenus.
+    """
+
+    key: str
+    label: str
+    klass: str
+    parent: str | None
+    entries: list[tuple[MenuEntry, DistroNode]] = field(default_factory=list)
+    children: list[MenuNode] = field(default_factory=list)
+
+
+@dataclass
 class RenderedMenu:
     """Rendered output for one target and firmware.
 
     Attributes:
-        text: GRUB configuration text.
+        text: GRUB configuration text of the top-level menu.
         target: Deployment target.
         firmware: ``bios`` or ``uefi``.
         preseed_files: Profile ids referenced by unattended entries.
         problems: Reference problems detected while rendering.
+        files: Additional menu level files, keyed by path relative to the
+            firmware directory (for example ``menu/production.cfg``).
     """
 
     text: str
@@ -93,6 +124,61 @@ class RenderedMenu:
     firmware: str
     preseed_files: list[str] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
+    files: dict[str, str] = field(default_factory=dict)
+
+    def combined_text(self) -> str:
+        """Return the top-level menu plus every nested level, for inspection."""
+        return "\n".join([self.text, *self.files.values()])
+
+
+def build_menu_tree(model: MenuModel) -> MenuNode:
+    """Build the navigable menu hierarchy for a model.
+
+    Categories, families and distributions become nested levels. Entries that
+    declare a ``group`` are collected into one submenu per group at their
+    distribution level, so a set of installer profiles never floods the parent
+    menu with long labels.
+
+    Args:
+        model: Menu model to lay out.
+
+    Returns:
+        The top-level node, with ``key`` empty.
+    """
+    root = MenuNode(key="", label="", klass="", parent=None)
+    for category in model.categories:
+        category_node = MenuNode(key=_slug(category.category), label=category.label, klass=_class(category.category), parent="")
+        for family in category.families:
+            family_key = f"{category_node.key}-{_slug(family.family)}"
+            family_node = MenuNode(key=family_key, label=family.label, klass=_class(family.family), parent=category_node.key)
+            for distro in family.distros:
+                family_node.children.append(_distro_node(distro, family_key))
+            category_node.children.append(family_node)
+        root.children.append(category_node)
+    return root
+
+
+def _distro_node(distro: DistroNode, parent_key: str) -> MenuNode:
+    """Return the node for one distribution, grouping its grouped entries."""
+    media_id = distro.media[0].media_id if distro.media else _slug(distro.label)
+    node = MenuNode(key=f"{parent_key}-{_slug(media_id)}", label=distro.label, klass=_class(distro.label), parent=parent_key)
+    groups: dict[str, MenuNode] = {}
+    for entry in distro.entries:
+        if not entry.group:
+            node.entries.append((entry, distro))
+            continue
+        group_node = groups.get(entry.group)
+        if group_node is None:
+            group_node = MenuNode(
+                key=f"{node.key}-{_slug(entry.group)}",
+                label=entry.group,
+                klass=_class(entry.group),
+                parent=node.key,
+            )
+            groups[entry.group] = group_node
+            node.children.append(group_node)
+        group_node.entries.append((entry, distro))
+    return node
 
 
 def render_removable_config(model: MenuModel, options: GrubOptions, firmware: str = "uefi") -> RenderedMenu:
@@ -125,18 +211,17 @@ def render_removable_config(model: MenuModel, options: GrubOptions, firmware: st
         },
     )
 
-    body: list[str] = []
+    tree = build_menu_tree(model)
     preseed_files: list[str] = []
-    for category in model.categories:
-        body.append(_usb_category(category, preseed_files))
-    body.append(_power_footer())
-
-    rendered = RenderedMenu(
-        text="\n".join([header.rstrip(), "", *[chunk for chunk in body if chunk.strip()], ""]),
-        target="usb",
-        firmware=firmware,
-        preseed_files=sorted(set(preseed_files)),
+    rendered = RenderedMenu(text="", target="usb", firmware=firmware)
+    rendered.files = _render_levels(
+        tree,
+        preseed_files=preseed_files,
+        render_entry=lambda entry, distro: _usb_entry(entry, distro, preseed_files),
+        nav_ref=lambda key: f"($root)/boot/grub/{_level_path(key)}",
     )
+    rendered.text = _assemble(header, tree, nav_ref=lambda key: f"($root)/boot/grub/{_level_path(key)}")
+    rendered.preseed_files = sorted(set(preseed_files))
     rendered.problems = validate_rendered(rendered)
     return rendered
 
@@ -171,20 +256,97 @@ def render_network_config(model: MenuModel, options: GrubOptions, firmware: str 
         },
     )
 
-    body: list[str] = []
+    tree = build_menu_tree(model)
     preseed_files: list[str] = []
-    for category in model.categories:
-        body.append(_pxe_category(category, options, preseed_files))
-    body.append(_power_footer())
-
-    rendered = RenderedMenu(
-        text="\n".join([header.rstrip(), "", *[chunk for chunk in body if chunk.strip()], ""]),
-        target="pxe",
-        firmware=firmware,
-        preseed_files=sorted(set(preseed_files)),
+    nav_ref = lambda key: f"{http_root}/grub/{firmware}/{_level_path(key)}"  # noqa: E731
+    rendered = RenderedMenu(text="", target="pxe", firmware=firmware)
+    rendered.files = _render_levels(
+        tree,
+        preseed_files=preseed_files,
+        render_entry=lambda entry, distro: _pxe_entry(entry, distro, options, preseed_files),
+        nav_ref=nav_ref,
     )
+    rendered.text = _assemble(header, tree, nav_ref=nav_ref)
+    rendered.preseed_files = sorted(set(preseed_files))
     rendered.problems = validate_rendered(rendered)
     return rendered
+
+
+def _level_path(key: str) -> str:
+    """Return the path of a level file relative to the firmware directory."""
+    return "grub.cfg" if not key else f"{MENU_DIR}/{key}.cfg"
+
+
+def _render_levels(
+    tree: MenuNode,
+    *,
+    preseed_files: list[str],
+    render_entry,  # noqa: ANN001
+    nav_ref,  # noqa: ANN001
+) -> dict[str, str]:
+    """Render every level below the top-level menu.
+
+    Returns:
+        Level files keyed by path relative to the firmware directory.
+    """
+    files: dict[str, str] = {}
+    for node in _walk(tree):
+        if not node.key:
+            continue
+        body = _render_level(node, render_entry=render_entry, nav_ref=nav_ref)
+        provenance = f"# Generated by ugrpc: menu level {node.key}.\n# Timeouts are disabled here so a nested menu never boots on its own.\nset timeout=-1\n"
+        files[_level_path(node.key)] = f"{provenance}\n{body}"
+    return files
+
+
+def _render_level(node: MenuNode, *, render_entry, nav_ref) -> str:  # noqa: ANN001
+    """Render one menu level: its entries, its submenus and its navigation."""
+    lines: list[str] = []
+    for entry, distro in node.entries:
+        lines.extend(render_entry(entry, distro))
+        lines.append("")
+    for child in node.children:
+        lines.append(f'submenu "{child.label}" --class {child.klass} {{')
+        lines.append(f"  configfile {nav_ref(child.key)}")
+        lines.append("}")
+        lines.append("")
+    lines.extend(_navigation(node, nav_ref=nav_ref))
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _navigation(node: MenuNode, *, nav_ref) -> list[str]:  # noqa: ANN001
+    """Return the navigation entries for a level.
+
+    The top-level menu has no parent, so it carries neither entry. A level
+    directly below the top has the top-level menu as both parent and main menu,
+    so it carries only "Main Menu" rather than two entries that do the same
+    thing.
+    """
+    lines: list[str] = []
+    if not node.key:
+        return lines
+    if node.parent:
+        lines.extend(_nav_entry(NAV_BACK, "navigation-back", nav_ref(node.parent)))
+    lines.extend(_nav_entry(NAV_MAIN, "navigation-main", nav_ref("")))
+    return lines
+
+
+def _nav_entry(label: str, klass: str, target: str) -> list[str]:
+    """Return one navigation menuentry."""
+    return [f'menuentry "{label}" --class {klass} {{', f"  configfile {target}", "}"]
+
+
+def _assemble(header: str, tree: MenuNode, *, nav_ref) -> str:  # noqa: ANN001
+    """Return the top-level menu file."""
+    body = _render_level(tree, render_entry=lambda entry, distro: [], nav_ref=nav_ref)
+    return "\n".join([header.rstrip(), "", body.rstrip(), "", _power_footer(), ""])
+
+
+def _walk(node: MenuNode):
+    """Yield a node and every descendant, depth first."""
+    yield node
+    for child in node.children:
+        yield from _walk(child)
 
 
 def validate_rendered(rendered: RenderedMenu) -> list[str]:
@@ -197,7 +359,7 @@ def validate_rendered(rendered: RenderedMenu) -> list[str]:
         Problems found; empty when the output is consistent with its target.
     """
     problems: list[str] = []
-    text = rendered.text
+    text = rendered.combined_text()
     if rendered.target == "usb":
         if "http," in text:
             problems.append("usb output contains a network HTTP device")
@@ -215,8 +377,34 @@ def validate_rendered(rendered: RenderedMenu) -> list[str]:
             problems.append("pxe output does not load the http module")
         if not re.search(r"^\s*linux \(http,", text, re.MULTILINE):
             problems.append("pxe output has no HTTP kernel path")
-    if not text.lstrip().startswith("#"):
+    if not rendered.text.lstrip().startswith("#"):
         problems.append("generated output must start with a provenance header")
+    problems.extend(_validate_navigation(rendered))
+    return problems
+
+
+def _validate_navigation(rendered: RenderedMenu) -> list[str]:
+    """Check that every navigation entry points at a level that exists.
+
+    Level files are all addressed by file name within one directory, so a
+    ``configfile`` target is valid when its last path component names the
+    top-level menu or one of the rendered level files.
+    """
+    problems: list[str] = []
+    known = {Path(_level_path("")).name}
+    known.update(Path(path).name for path in rendered.files)
+    for path, text in ((_level_path(""), rendered.text), *rendered.files.items()):
+        for target in re.findall(r"^\s*configfile (\S+)$", text, re.MULTILINE):
+            if Path(target).name not in known:
+                problems.append(f"{path}: configfile target does not exist: {target}")
+        labels = re.findall(r'^menuentry "([^"]+)"', text, re.MULTILINE)
+        duplicates = {label for label in labels if labels.count(label) > 1}
+        if duplicates:
+            problems.append(f"{path}: duplicate menu entries: {', '.join(sorted(duplicates))}")
+        if NAV_BACK in labels and NAV_MAIN not in labels:
+            problems.append(f"{path}: {NAV_BACK} without {NAV_MAIN}")
+        if not path and (NAV_BACK in labels or NAV_MAIN in labels):
+            problems.append("top-level menu must not carry navigation entries")
     return problems
 
 
@@ -248,62 +436,32 @@ def _font_lines(theme_root: str) -> str:
     return "\n".join(f"loadfont {theme_root}/{name}" for name in THEME_FONTS)
 
 
-def _usb_category(category: CategoryNode, preseed_files: list[str]) -> str:
-    """Render one USB category submenu."""
-    lines = [f'submenu "{category.label}" --class {_class(category.category)} {{']
-    for family in category.families:
-        lines.append(f'  submenu "{family.label}" --class {_class(family.family)} {{')
-        for distro in family.distros:
-            lines.extend(_indent(_usb_distro(distro, preseed_files), 4))
-        lines.append("  }")
-    lines.append("}")
-    return "\n".join(lines)
-
-
-def _usb_distro(distro: DistroNode, preseed_files: list[str]) -> list[str]:
-    """Render one distribution submenu for removable media."""
-    lines = [f'submenu "{distro.label}" --class {_class(distro.label)} {{']
-    for entry in distro.entries:
-        record = _record_for(distro, entry)
-        iso_path = _usb_iso_path(record)
-        lines.append(f'menuentry "{_entry_label(entry, preseed_files)}" --class {_class(distro.label)} {{')
-        lines.append('  set isofile="' + iso_path + '"')
-        lines.append("  loopback loop ($root)$isofile")
-        if entry.kernel.startswith("boot/kernel/"):
-            lines.append(f"  kfreebsd (loop)/{entry.kernel} {_args(entry, 'usb', record)}".rstrip())
-        else:
-            lines.append(f"  linux (loop)/{entry.kernel} {_args(entry, 'usb', record, iso=True)}".rstrip())
-            if entry.initrd:
-                lines.append(f"  initrd (loop)/{entry.initrd}")
-        lines.append("}")
+def _usb_entry(entry: MenuEntry, distro: DistroNode, preseed_files: list[str]) -> list[str]:
+    """Render one removable-media boot entry."""
+    record = _record_for(distro, entry)
+    iso_path = _usb_iso_path(record)
+    lines = [f'menuentry "{_entry_label(entry, preseed_files)}" --class {_class(distro.label)} {{']
+    lines.append('  set isofile="' + iso_path + '"')
+    lines.append("  loopback loop ($root)$isofile")
+    if entry.kernel.startswith("boot/kernel/"):
+        lines.append(f"  kfreebsd (loop)/{entry.kernel} {_args(entry, 'usb', record)}".rstrip())
+    else:
+        lines.append(f"  linux (loop)/{entry.kernel} {_args(entry, 'usb', record, iso=True)}".rstrip())
+        if entry.initrd:
+            lines.append(f"  initrd (loop)/{entry.initrd}")
     lines.append("}")
     return lines
 
 
-def _pxe_category(category: CategoryNode, options: GrubOptions, preseed_files: list[str]) -> str:
-    """Render one PXE category submenu."""
-    lines = [f'submenu "{category.label}" --class {_class(category.category)} {{']
-    for family in category.families:
-        lines.append(f'  submenu "{family.label}" --class {_class(family.family)} {{')
-        for distro in family.distros:
-            lines.extend(_indent(_pxe_distro(distro, options, preseed_files), 4))
-        lines.append("  }")
-    lines.append("}")
-    return "\n".join(lines)
-
-
-def _pxe_distro(distro: DistroNode, options: GrubOptions, preseed_files: list[str]) -> list[str]:
-    """Render one distribution submenu for network boot."""
-    lines = [f'submenu "{distro.label}" --class {_class(distro.label)} {{']
+def _pxe_entry(entry: MenuEntry, distro: DistroNode, options: GrubOptions, preseed_files: list[str]) -> list[str]:
+    """Render one network boot entry."""
+    record = _record_for(distro, entry)
     http_root = options.http_root()
-    for entry in distro.entries:
-        record = _record_for(distro, entry)
-        payload = f"{http_root}{_staged_path(record, 'pxe')}/payload"
-        lines.append(f'menuentry "{_entry_label(entry, preseed_files)}" --class {_class(distro.label)} {{')
-        lines.append(f"  linux {payload}/{Path(entry.kernel).name} {_args(entry, 'pxe', record, options=options)}".rstrip())
-        if entry.initrd:
-            lines.append(f"  initrd {payload}/{Path(entry.initrd).name}")
-        lines.append("}")
+    payload = f"{http_root}{_staged_path(record, 'pxe')}/payload"
+    lines = [f'menuentry "{_entry_label(entry, preseed_files)}" --class {_class(distro.label)} {{']
+    lines.append(f"  linux {payload}/{Path(entry.kernel).name} {_args(entry, 'pxe', record, options=options)}".rstrip())
+    if entry.initrd:
+        lines.append(f"  initrd {payload}/{Path(entry.initrd).name}")
     lines.append("}")
     return lines
 
@@ -312,7 +470,6 @@ def _entry_label(entry: MenuEntry, preseed_files: list[str]) -> str:
     """Return the display label for an entry and record referenced profiles."""
     if entry.profile_id:
         preseed_files.append(entry.profile_id)
-        return f"{UNATTENDED_LABEL}: {entry.label}"
     return entry.label
 
 
@@ -373,11 +530,9 @@ def _class(value: str) -> str:
     return re.sub(r"[^a-z0-9-]+", "-", value.lower()).strip("-") or "os"
 
 
-def _indent(chunk: str | list[str], spaces: int) -> list[str]:
-    """Indent a block of lines."""
-    pad = " " * spaces
-    lines = chunk if isinstance(chunk, list) else chunk.splitlines()
-    return [f"{pad}{line}" if line.strip() else line for line in lines]
+def _slug(value: str) -> str:
+    """Return a stable, filesystem-safe slug for a label or id."""
+    return re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-") or "level"
 
 
 def _require_firmware(firmware: str) -> None:

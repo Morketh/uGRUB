@@ -178,9 +178,10 @@ def test_pxe_plan_generates_http_config_for_the_store(workspace: Workspace, debi
     assert "alias /srv/store/preseed/;" in text
     assert "location /iso/ {" in text
     assert "alias /srv/iso/;" in text
-    assert "location = /grub/uefi/grub.cfg {" in text
-    assert "alias /srv/store/generated/pxe/uefi/grub.cfg;" in text
-    assert "location = /grub/bios/grub.cfg {" in text
+    assert "location /grub/uefi/ {" in text
+    assert "alias /srv/store/generated/pxe/uefi/;" in text
+    assert "location /grub/bios/ {" in text
+    assert "alias /srv/store/generated/pxe/bios/;" in text
     assert "location /grub/themes/ {" in text
     assert "alias /srv/themes/;" in text
     assert "location = /healthz {" in text
@@ -238,3 +239,33 @@ def test_pxe_backend_rejects_usb_model(workspace: Workspace, debian_iso: Path, r
     record = ingest(workspace, debian_iso, rules, registry, ("usb",))
     with pytest.raises(ValidationError, match="pxe backend received"):
         PxeBackend().plan(model_for(record, registry, rules, "usb"), GrubOptions())
+
+
+def test_pxe_plan_ships_every_menu_level(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Level files reached by Back/Main Menu must exist in the deployment plan."""
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(
+        model_for(record, registry, rules, "pxe"),
+        GrubOptions(),
+        preseed_documents=preseed_documents(registry),
+    )
+    destinations = [artifact.relative_path for artifact in plan.artifacts]
+    for firmware in ("bios", "uefi"):
+        assert f"generated/pxe/{firmware}/grub.cfg" in destinations
+        assert f"generated/pxe/{firmware}/menu/production.cfg" in destinations
+        assert any(path.startswith(f"generated/pxe/{firmware}/menu/production-debian-") for path in destinations)
+    assert plan.validate() == []
+
+
+def test_usb_plan_installs_menu_levels_on_the_stick(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """The removable-media tree needs the level files next to boot/grub/grub.cfg."""
+    record = ingest(workspace, debian_iso, rules, registry, ("usb",))
+    plan = UsbBackend().plan(
+        model_for(record, registry, rules, "usb"),
+        GrubOptions(uuid="ABCD-1234"),
+        preseed_documents=preseed_documents(registry),
+    )
+    destinations = [artifact.relative_path for artifact in plan.artifacts]
+    assert "boot/grub/grub.cfg" in destinations
+    assert "boot/grub/menu/production.cfg" in destinations
+    assert any(path.startswith("boot/grub/menu/production-debian-") for path in destinations)

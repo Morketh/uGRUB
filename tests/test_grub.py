@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -33,9 +36,9 @@ def test_usb_bios_render(workspace: Workspace, debian_iso: Path, rules: Classifi
     rendered = render_removable_config(usb_model(record, registry, rules), GrubOptions(uuid="ABCD-1234"), "bios")
     assert rendered.problems == []
     assert "search --no-floppy --fs-uuid --set=root ABCD-1234" in rendered.text
-    assert "linux (loop)/install.amd/vmlinuz" in rendered.text
-    assert "http," not in rendered.text
-    assert "insmod efi_gop" not in rendered.text
+    assert "linux (loop)/install.amd/vmlinuz" in rendered.combined_text()
+    assert "http," not in rendered.combined_text()
+    assert "insmod efi_gop" not in rendered.combined_text()
 
 
 def test_usb_uefi_render_uses_label_without_uuid(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
@@ -57,14 +60,14 @@ def test_pxe_render_has_http_and_no_uuid(workspace: Workspace, debian_iso: Path,
     rendered = render_network_config(pxe_model(record, registry, rules), GrubOptions(http_base="192.168.2.104:8080"), "uefi")
     assert rendered.problems == []
     assert "insmod http" in rendered.text
-    assert "linux (http,192.168.2.104:8080)/media/pxe/production/debian/debian-13.3.0-amd64/payload/vmlinuz" in rendered.text
-    assert "--fs-uuid" not in rendered.text
-    assert "--label" not in rendered.text
+    assert "linux (http,192.168.2.104:8080)/media/pxe/production/debian/debian-13.3.0-amd64/payload/vmlinuz" in rendered.combined_text()
+    assert "--fs-uuid" not in rendered.combined_text()
+    assert "--label" not in rendered.combined_text()
 
 
 def test_pxe_preseed_url_is_a_real_url(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
     record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
-    text = render_network_config(pxe_model(record, registry, rules), GrubOptions(), "bios").text
+    text = render_network_config(pxe_model(record, registry, rules), GrubOptions(), "bios").combined_text()
     assert "preseed/url=http://192.168.2.104:8080/preseed/collective-server.cfg" in text
     assert "(http," not in text.split("preseed/url=")[1].split("\n")[0]
 
@@ -86,7 +89,7 @@ def test_unattended_entries_come_from_the_registry(workspace: Workspace, debian_
     unattended = [entry for entry in entries if entry.kind == "unattended"]
     assert {entry.profile_id for entry in unattended} == set(registry.ids())
     assert {entry.label for entry in unattended} == {registry.get(profile_id).label for profile_id in registry.ids()}
-    text = render_network_config(model, GrubOptions(), "uefi").text
+    text = render_network_config(model, GrubOptions(), "uefi").combined_text()
     assert UNATTENDED_LABEL in text
 
 
@@ -138,3 +141,126 @@ def test_validate_rendered_rejects_wrong_target_tokens() -> None:
     assert any("network HTTP device" in problem for problem in validate_rendered(bad_usb))
     bad_pxe = RenderedMenu(text="# header\nsearch --no-floppy --fs-uuid --set=root ABCD\n", target="pxe", firmware="uefi")
     assert any("USB UUID reference" in problem for problem in validate_rendered(bad_pxe))
+
+
+def levels(rendered) -> dict[str, str]:  # noqa: ANN001
+    """Return every rendered menu level keyed by its file path."""
+    return {"grub.cfg": rendered.text, **rendered.files}
+
+
+def test_unattended_installers_render_as_one_submenu(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Installer profiles collapse into a single submenu with short child labels."""
+    rendered = render_network_config(pxe_model(ingest(workspace, debian_iso, rules, registry, ("pxe",)), registry, rules), GrubOptions(), "uefi")
+    files = levels(rendered)
+    distro = next(path for path in files if path.startswith("menu/production-debian-debian-13-3-0") and path.endswith(".cfg") and "unattended" not in path)
+    assert 'submenu "Unattended Collective Installer"' in files[distro]
+    assert 'menuentry "Unattended' not in rendered.combined_text()
+
+    group = next(path for path in files if path.endswith("-unattended-collective-installer.cfg"))
+    labels = [label for label in re.findall(r'^menuentry "([^"]+)"', files[group], re.MULTILINE) if label not in {"Back", "Main Menu"}]
+    assert set(labels) == {"Minimal", "Server", "Workstation"}
+
+
+def test_installer_submenu_entries_keep_their_boot_commands(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Grouping must not alter kernel, initrd or preseed arguments."""
+    rendered = render_network_config(pxe_model(ingest(workspace, debian_iso, rules, registry, ("pxe",)), registry, rules), GrubOptions(), "uefi")
+    files = levels(rendered)
+    distro = next(path for path in files if path.startswith("menu/production-debian-debian-13-3-0") and "unattended" not in path)
+    group = next(path for path in files if path.endswith("-unattended-collective-installer.cfg"))
+
+    def boot_lines(text: str) -> list[tuple[str, str]]:
+        linux = [line.strip() for line in text.splitlines() if line.strip().startswith("linux ")]
+        initrd = [line.strip() for line in text.splitlines() if line.strip().startswith("initrd ")]
+        return list(zip(linux, initrd, strict=True))
+
+    normal = boot_lines(files[distro])
+    installers = boot_lines(files[group])
+    assert len(normal) == 1
+    assert len(installers) == 3
+    payload = normal[0][0].split(" priority=critical")[0]
+    for linux, initrd_line in installers:
+        assert linux.split(" auto=true")[0] == payload
+        assert initrd_line == normal[0][1]
+    assert {entry for entry in ("collective-minimal", "collective-server", "collective-workstation") if f"/preseed/{entry}.cfg" in files[group]} == {
+        "collective-minimal",
+        "collective-server",
+        "collective-workstation",
+    }
+
+
+def test_every_nested_level_carries_back_and_main_menu(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Each level below the top navigates to its parent and to the main menu."""
+    from provisioning.grub.generate import build_menu_tree
+
+    record = ingest(workspace, debian_iso, rules, registry, ("pxe",))
+    model = pxe_model(record, registry, rules)
+    rendered = render_network_config(model, GrubOptions(), "uefi")
+    files = levels(rendered)
+    root_name = "grub.cfg"
+
+    for node in _walk_nodes(build_menu_tree(model)):
+        if not node.key:
+            assert "menuentry \"Back\"" not in files[root_name]
+            assert "menuentry \"Main Menu\"" not in files[root_name]
+            continue
+        path = f"menu/{node.key}.cfg"
+        text = files[path]
+        assert 'menuentry "Main Menu"' in text
+        assert "configfile " in text
+        main_target = next(line for line in text.splitlines() if line.strip().startswith("configfile") and line.rstrip().endswith(root_name))
+        assert main_target
+        if node.parent:
+            back = [line for line in text.splitlines() if line.strip().startswith("configfile") and line.rstrip().endswith(f"menu/{node.parent}.cfg")]
+            assert back, f"{path} has no Back entry to its parent {node.parent}"
+        else:
+            assert 'menuentry "Back"' not in text
+
+
+def test_navigation_targets_resolve_to_rendered_levels(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Every configfile target in every level must name an existing level file."""
+    rendered = render_network_config(pxe_model(ingest(workspace, debian_iso, rules, registry, ("pxe",)), registry, rules), GrubOptions(), "uefi")
+    files = levels(rendered)
+    known = {path.rsplit("/", 1)[-1] for path in files}
+    for path, text in files.items():
+        for target in re.findall(r"^\s*configfile (\S+)$", text, re.MULTILINE):
+            assert target.rsplit("/", 1)[-1] in known, f"{path}: dangling configfile target {target}"
+
+
+def test_no_level_repeats_a_menu_label(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Duplicate entries inside one level would make navigation ambiguous."""
+    rendered = render_network_config(pxe_model(ingest(workspace, debian_iso, rules, registry, ("pxe",)), registry, rules), GrubOptions(), "uefi")
+    for path, text in levels(rendered).items():
+        labels = re.findall(r'^menuentry "([^"]+)"', text, re.MULTILINE)
+        assert len(labels) == len(set(labels)), f"{path}: {labels}"
+
+
+def test_usb_levels_navigate_through_the_filesystem(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Removable media navigates with ($root) paths, never with an HTTP device."""
+    rendered = render_removable_config(usb_model(ingest(workspace, debian_iso, rules, registry, ("usb",)), registry, rules), GrubOptions(uuid="ABCD-1234"), "uefi")
+    for text in levels(rendered).values():
+        assert "(http," not in text
+        for target in re.findall(r"^\s*configfile (\S+)$", text, re.MULTILINE):
+            assert target.startswith("($root)/boot/grub/")
+
+
+def _walk_nodes(node):  # noqa: ANN001, ANN202
+    """Yield a menu node and its descendants."""
+    yield node
+    for child in node.children:
+        yield from _walk_nodes(child)
+
+
+@pytest.mark.skipif(shutil.which("grub-script-check") is None, reason="grub-script-check not installed")
+def test_generated_levels_parse_with_grub_script_check(
+    workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry, tmp_path: Path
+) -> None:
+    """Every generated level, not just the top-level menu, must be valid GRUB script."""
+    record = ingest(workspace, debian_iso, rules, registry, ("pxe", "usb"))
+    rendered_pxe = render_network_config(pxe_model(record, registry, rules), GrubOptions(), "uefi")
+    rendered_usb = render_removable_config(usb_model(record, registry, rules), GrubOptions(uuid="ABCD-1234"), "bios")
+    for rendered in (rendered_pxe, rendered_usb):
+        for path, text in levels(rendered).items():
+            target = tmp_path / f"{rendered.target}-{rendered.firmware}-{path.replace('/', '-')}"
+            target.write_text(text, encoding="utf-8")
+            completed = subprocess.run(["grub-script-check", str(target)], capture_output=True, text=True, check=False)
+            assert completed.returncode == 0, f"{path}: {completed.stderr}"

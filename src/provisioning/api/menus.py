@@ -136,7 +136,11 @@ class MenuService:
             rendered = render_network_config(model, options, firmware)
         if rendered.problems:
             raise ValidationError(f"{target}/{firmware} menu failed validation", rendered.problems)
-        return rendered.text
+        document = [f"# === {target}/{firmware} top level: grub.cfg ===", rendered.text]
+        for relative, content in sorted(rendered.files.items()):
+            document.append(f"# === {target}/{firmware} menu level: {relative} ===")
+            document.append(content)
+        return "\n".join(document)
 
     def plan(self, target: str, options: GrubOptions, *, device: str = "", firmware: str | None = None) -> DeploymentPlan:
         """Build a deployment plan for one target."""

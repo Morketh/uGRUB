@@ -166,6 +166,14 @@ class PxeBackend(DeploymentTarget):
                     description=f"network boot GRUB config ({firmware})",
                 )
             )
+            for relative, content in sorted(rendered.files.items()):
+                plan.artifacts.append(
+                    Artifact(
+                        relative_path=f"generated/pxe/{firmware}/{relative}",
+                        content=content,
+                        description=f"network boot menu level ({firmware})",
+                    )
+                )
             for profile_id in rendered.preseed_files:
                 document = (preseed_documents or {}).get(profile_id)
                 if document is None:
@@ -277,11 +285,11 @@ def _nginx_config(paths: HttpPaths) -> str:
         [
             "",
             "    # Firmware-specific menus the chainload config hands over to.",
-            "    location = /grub/uefi/grub.cfg {",
-            f"        alias {paths.root}/generated/pxe/uefi/grub.cfg;",
+            "    location /grub/uefi/ {",
+            f"        alias {paths.root}/generated/pxe/uefi/;",
             "    }",
-            "    location = /grub/bios/grub.cfg {",
-            f"        alias {paths.root}/generated/pxe/bios/grub.cfg;",
+            "    location /grub/bios/ {",
+            f"        alias {paths.root}/generated/pxe/bios/;",
             "    }",
             "",
             "    # Theme, fonts and icons referenced by the generated menu.",
