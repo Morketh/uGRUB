@@ -10,13 +10,27 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from provisioning import __version__
 from provisioning.deployment.base import DeploymentPlan
 from provisioning.deployment.pxe import NetworkOptions, PxeBackend
 from provisioning.deployment.usb import UsbBackend
+from provisioning.deployment.usb_device import (
+    SubprocessRunner,
+    SystemProbe,
+    UsbWorkflow,
+    check_device,
+    discover_devices,
+)
+from provisioning.deployment.usb_device.discover import DeviceNotFoundError, inspect_device
+from provisioning.deployment.usb_device.workflow import (
+    AuthorizationError,
+    IdentityChangedError,
+    UnsafeDeviceError,
+    WorkflowFailure,
+)
 from provisioning.errors import ProvisioningError, ValidationError
 from provisioning.grub.generate import GrubOptions
 from provisioning.grub.model import MENU_CAPABLE_HANDLERS, build_menu_model
@@ -260,6 +274,178 @@ def cmd_remove_media(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# USB device commands
+# --------------------------------------------------------------------------- #
+def _usb_workflow(context: Context, args: argparse.Namespace) -> UsbWorkflow:
+    """Build a USB hardware workflow with the control plane as staging provider.
+
+    Args:
+        context: Loaded command context.
+        args: Parsed arguments carrying device, mount root and theme options.
+
+    Returns:
+        A workflow whose staging callback renders menus with the verified UUID.
+    """
+    options = _grub_options(args)
+    records = list(context.manifest.records.values())
+    documents: dict[str, PreseedDocument] | None = None
+
+    def stage(mount_root: Path, uuid: str) -> list[Path]:
+        nonlocal documents
+        if documents is None:
+            documents = _preseed_documents(context)
+        staged_options = replace(options, uuid=uuid)
+        model = build_menu_model(records, context.registry, context.rules, "usb")
+        plan = UsbBackend().plan(
+            model,
+            staged_options,
+            preseed_documents=documents,
+            media_root=context.workspace.media_root,
+            device="",
+        )
+        problems = plan.validate()
+        if problems:
+            raise ValidationError("USB staging plan is invalid", problems)
+        return UsbBackend().apply(plan, mount_root)
+
+    return UsbWorkflow(
+        args.device,
+        mount_root=getattr(args, "mount_root", "/mnt/ugrub") or "/mnt/ugrub",
+        runner=SubprocessRunner(),
+        probe=SystemProbe(),
+        allow_non_removable=bool(getattr(args, "allow_non_removable", False)),
+        stage_callback=stage,
+    )
+
+
+def cmd_usb_discover(args: argparse.Namespace) -> int:
+    """List whole disks with their safety status. Read-only."""
+    runner = SubprocessRunner()
+    probe = SystemProbe()
+    devices = discover_devices(runner, probe)
+    rows = []
+    for device in devices:
+        report = check_device(device, devices, probe, extra_mount_root=None)
+        rows.append(
+            {
+                "path": device.path,
+                "name": device.name,
+                "sysfs": device.sysfs_path,
+                "size_bytes": device.size_bytes,
+                "model": device.model,
+                "vendor": device.vendor,
+                "serial": device.serial,
+                "wwn": device.wwn,
+                "transport": device.transport,
+                "removable": device.removable,
+                "partition_table": device.partition_table,
+                "partitions": [
+                    {
+                        "path": part.path,
+                        "size_bytes": part.size_bytes,
+                        "filesystem": part.filesystem,
+                        "label": part.label,
+                        "uuid": part.uuid,
+                        "mountpoints": list(part.mountpoints),
+                    }
+                    for part in device.partitions
+                ],
+                "eligible": report.eligible,
+                "blocked_by": report.problems,
+                "confirmation_token": device.confirmation_token(),
+            }
+        )
+    if args.json:
+        print(json.dumps(rows, indent=2))
+        return EXIT_OK
+    if not rows:
+        print("no block devices found")
+        return EXIT_OK
+    print(f"{'device':12s} {'size':>8s} {'tran':6s} {'rm':3s} {'eligible':9s} identity")
+    for row in rows:
+        size = f"{row['size_bytes'] / (1024**3):.1f}G"
+        print(
+            f"{row['path']:12s} {size:>8s} {row['transport'] or '-':6s} {str(row['removable']):3s} {'yes' if row['eligible'] else 'no':9s} {row['vendor']} {row['model']}"
+        )
+    return EXIT_OK
+
+
+def cmd_usb_inspect(args: argparse.Namespace) -> int:
+    """Show the full identity and safety report for one device. Read-only."""
+    runner = SubprocessRunner()
+    probe = SystemProbe()
+    devices = discover_devices(runner, probe)
+    device = inspect_device(runner, probe, args.device)
+    report = check_device(device, devices, probe, allow_non_removable=bool(args.allow_non_removable), extra_mount_root=None)
+    payload = {
+        "device": {
+            "path": device.path,
+            "name": device.name,
+            "sysfs": device.sysfs_path,
+            "major_minor": device.major_minor,
+            "size_bytes": device.size_bytes,
+            "vendor": device.vendor,
+            "model": device.model,
+            "serial": device.serial,
+            "wwn": device.wwn,
+            "transport": device.transport,
+            "removable": device.removable,
+            "read_only": device.read_only,
+            "partition_table": device.partition_table,
+            "confirmation_token": device.confirmation_token(),
+        },
+        "partitions": [
+            {
+                "path": part.path,
+                "size_bytes": part.size_bytes,
+                "filesystem": part.filesystem,
+                "label": part.label,
+                "uuid": part.uuid,
+                "mountpoints": list(part.mountpoints),
+            }
+            for part in device.descendants()
+        ],
+        "safety": {"eligible": report.eligible, "problems": report.problems, "notes": report.notes},
+    }
+    if args.json:
+        print(json.dumps(payload, indent=2))
+        return EXIT_INVALID if report.problems else EXIT_OK
+    for line in device.describe_lines():
+        print(line)
+    print(report.describe())
+    print(f"confirmation token: {device.confirmation_token()}")
+    return EXIT_INVALID if report.problems else EXIT_OK
+
+
+def cmd_usb_plan(args: argparse.Namespace) -> int:
+    """Print the destructive plan for a device without touching it."""
+    context = Context.load(args)
+    workflow = _usb_workflow(context, args)
+    plan = workflow.plan()
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "device": plan.device.path,
+                    "token": plan.token,
+                    "mount_root": plan.mount_root,
+                    "eligible": plan.safety.eligible,
+                    "steps": [
+                        {"index": step.index, "description": step.description, "argv": list(step.argv), "target": step.target, "destructive": step.destructive}
+                        for step in plan.steps
+                    ],
+                    "warnings": plan.warnings,
+                },
+                indent=2,
+            )
+        )
+        return EXIT_OK
+    print(plan.describe())
+    print("\ndry run: no device was modified.")
+    return EXIT_OK
+
+
+# --------------------------------------------------------------------------- #
 # read-only commands
 # --------------------------------------------------------------------------- #
 def cmd_list_media(args: argparse.Namespace) -> int:
@@ -391,13 +577,16 @@ def cmd_build_menu(args: argparse.Namespace) -> int:
 
 
 def cmd_deploy(args: argparse.Namespace) -> int:
-    """Apply a validated deployment plan to a target root."""
+    """Apply a validated deployment plan, or plan a physical USB workflow."""
     context = Context.load(args)
     targets = _resolve_targets(args.target)
+    device = getattr(args, "device", "") or ""
+    if "usb" in targets and device:
+        return _deploy_usb_device(context, args)
     problems: list[str] = []
     plans: list[tuple[str, DeploymentPlan]] = []
     for target in targets:
-        plan = _plan_for(context, target, _grub_options(args), None, device=getattr(args, "device", "") or "")
+        plan = _plan_for(context, target, _grub_options(args), None, device=device)
         problems.extend(plan.validate())
         plans.append((target, plan))
 
@@ -407,7 +596,7 @@ def cmd_deploy(args: argparse.Namespace) -> int:
     for target, plan in plans:
         root = Path(args.destination) if args.destination else context.workspace.root
         if target == "usb" and not args.destination:
-            raise ValidationError("deploy --target usb requires --destination pointing at the mounted USB root")
+            raise ValidationError("deploy --target usb requires --destination pointing at a mounted USB root, or --device for the physical workflow")
         backend = UsbBackend() if target == "usb" else PxeBackend()
         written = backend.apply(plan, root, dry_run=args.dry_run)
         for path in written:
@@ -417,6 +606,85 @@ def cmd_deploy(args: argparse.Namespace) -> int:
         for warning in plan.warnings:
             print(f"warning: {warning}")
     return EXIT_OK
+
+
+def _deploy_usb_device(context: Context, args: argparse.Namespace) -> int:
+    """Plan, authorize and optionally execute the physical USB workflow.
+
+    Args:
+        context: Loaded command context.
+        args: Parsed arguments.
+
+    Returns:
+        Process exit code.
+    """
+    workflow = _usb_workflow(context, args)
+    plan = workflow.plan()
+
+    if args.json:
+        print(
+            json.dumps(
+                {
+                    "device": plan.device.path,
+                    "token": plan.token,
+                    "mount_root": plan.mount_root,
+                    "eligible": plan.safety.eligible,
+                    "steps": [
+                        {"index": step.index, "description": step.description, "argv": list(step.argv), "target": step.target, "destructive": step.destructive}
+                        for step in plan.steps
+                    ],
+                    "warnings": plan.warnings,
+                },
+                indent=2,
+            )
+        )
+    else:
+        print(plan.describe())
+
+    if not getattr(args, "execute", False):
+        print("\ndry run: no device was modified. Re-run with --execute --confirm <token> after reviewing the plan.")
+        return EXIT_OK
+
+    token = getattr(args, "confirm", None)
+    if not token:
+        token = _interactive_confirm(plan)
+    authorization = workflow.authorize(token)
+    results = workflow.execute(authorization)
+    if args.json:
+        print(
+            json.dumps(
+                {"steps": [{"description": item.description, "argv": list(item.argv), "exit_code": item.exit_code, "detail": item.detail} for item in results]},
+                indent=2,
+            )
+        )
+    else:
+        for item in results:
+            print(f"ok  {item.description}" + (f"  [{item.detail}]" if item.detail else ""))
+        print(f"\nUSB media prepared on {plan.device.path}. Unmount verification is complete; remove the device safely.")
+    return EXIT_OK
+
+
+def _interactive_confirm(plan) -> str:  # noqa: ANN001
+    """Ask the operator for the device node and the identity token.
+
+    Args:
+        plan: Workflow plan describing the selected device.
+
+    Returns:
+        The confirmation token typed by the operator.
+
+    Raises:
+        AuthorizationError: If the terminal is not interactive or the device
+            node does not match the selected device.
+    """
+    if not sys.stdin.isatty():
+        raise AuthorizationError("--execute without --confirm requires an interactive terminal")
+    typed = input(f"Type the device node {plan.device.path} to confirm destruction: ").strip()
+    if typed != plan.device.path:
+        raise AuthorizationError("device confirmation did not match the selected device")
+    print(f"This will destroy: {', '.join(part.path for part in plan.device.partitions) or plan.device.path}")
+    token = input(f"Type the confirmation token {plan.token}: ").strip()
+    return token
 
 
 # --------------------------------------------------------------------------- #
@@ -659,6 +927,28 @@ def build_parser() -> argparse.ArgumentParser:
     common(listing)
     listing.set_defaults(func=cmd_list_media)
 
+    discover_cmd = commands.add_parser("usb-discover", help="list block devices with safety status (read-only)")
+    discover_cmd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    discover_cmd.set_defaults(func=cmd_usb_discover)
+
+    inspect_cmd = commands.add_parser("usb-inspect", help="show device identity and safety report (read-only)")
+    inspect_cmd.add_argument("--device", required=True)
+    inspect_cmd.add_argument("--allow-non-removable", action="store_true")
+    inspect_cmd.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    inspect_cmd.set_defaults(func=cmd_usb_inspect)
+
+    usb_plan = commands.add_parser("usb-plan", help="plan the USB device workflow without executing it")
+    usb_plan.add_argument("--device", required=True)
+    usb_plan.add_argument("--mount-root", default="/mnt/ugrub")
+    usb_plan.add_argument("--allow-non-removable", action="store_true")
+    usb_plan.add_argument("--theme", default="Stylish")
+    usb_plan.add_argument("--uuid", default="")
+    usb_plan.add_argument("--label", default="MULTIBOOT")
+    usb_plan.add_argument("--http-base", default="192.168.2.104:8080")
+    usb_plan.add_argument("--tftp-server", default="192.168.2.104")
+    usb_plan.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+    usb_plan.set_defaults(func=cmd_usb_plan)
+
     profiles = commands.add_parser("list-profiles", help="list provisioning profiles")
     common(profiles)
     profiles.set_defaults(func=cmd_list_profiles)
@@ -691,7 +981,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     deploy = commands.add_parser("deploy", help="apply a validated deployment plan")
     deploy.add_argument("--destination", type=Path, help="deployment root (mounted USB root, HTTP root)")
-    deploy.add_argument("--device", help="USB block device for the printed partitioning commands")
+    deploy.add_argument("--device", help="USB block device for the physical workflow")
+    deploy.add_argument("--execute", action="store_true", help="execute the physical USB workflow (requires --confirm or a terminal)")
+    deploy.add_argument("--confirm", help="device confirmation token from usb-plan")
+    deploy.add_argument("--mount-root", default="/mnt/ugrub", help="dedicated mount root for the physical workflow")
+    deploy.add_argument("--allow-non-removable", action="store_true", help="permit a fixed disk that passes every other safety check")
     deploy.add_argument("--theme", default="Stylish")
     deploy.add_argument("--uuid", default="")
     deploy.add_argument("--label", default="MULTIBOOT")
@@ -720,6 +1014,16 @@ def main(argv: list[str] | None = None) -> int:
     except ValidationError as exc:
         for problem in exc.problems:
             print(f"problem: {problem}", file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID
+    except UnsafeDeviceError as exc:
+        print(exc.report.describe(), file=sys.stderr)
+        print(f"error: {exc}", file=sys.stderr)
+        return EXIT_INVALID
+    except WorkflowFailure as exc:
+        print(exc.report, file=sys.stderr)
+        return EXIT_ERROR
+    except (AuthorizationError, IdentityChangedError, DeviceNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_INVALID
     except ProvisioningError as exc:
