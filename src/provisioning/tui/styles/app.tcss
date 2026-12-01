@@ -1,0 +1,134 @@
+/* uGRUB Provisioning Console design tokens.
+   All custom variables are prefixed so they cannot collide with Textual's own
+   design system (for example $panel and $border are reserved). */
+
+$ugr-bg: #0d1117;
+$ugr-panel: #161b22;
+$ugr-panel-alt: #1c2330;
+$ugr-border: #30363d;
+$ugr-text: #e6edf3;
+$ugr-muted: #8b949e;
+$ugr-accent: #58a6ff;
+$ugr-ok: #3fb950;
+$ugr-warn: #d29922;
+$ugr-bad: #f85149;
+
+Screen {
+    background: $ugr-bg;
+    color: $ugr-text;
+}
+
+#sidebar {
+    width: 26;
+    min-width: 18;
+    background: $ugr-panel;
+    border-right: solid $ugr-border;
+    padding: 1 0;
+}
+
+#sidebar .brand {
+    padding: 0 1;
+    color: $ugr-accent;
+    text-style: bold;
+}
+
+#sidebar ListView {
+    background: $ugr-panel;
+    height: 1fr;
+}
+
+#sidebar ListItem {
+    padding: 0 1;
+}
+
+#sidebar ListItem.--highlight {
+    background: $ugr-panel-alt;
+    color: $ugr-accent;
+}
+
+#content {
+    padding: 1 2;
+}
+
+.panel-title {
+    text-style: bold;
+    color: $ugr-accent;
+    margin: 0 0 1 0;
+}
+
+.metric {
+    border: round $ugr-border;
+    background: $ugr-panel;
+    padding: 0 1;
+    width: 1fr;
+    height: 4;
+    content-align: center middle;
+}
+
+.metric-row {
+    height: 4;
+    margin-bottom: 1;
+}
+
+DataTable {
+    height: 1fr;
+    border: round $ugr-border;
+    background: $ugr-panel;
+}
+
+Tree {
+    border: round $ugr-border;
+    background: $ugr-panel;
+    width: 40;
+}
+
+.status-ok { color: $ugr-ok; }
+.status-info { color: $ugr-accent; }
+.status-warn { color: $ugr-warn; }
+.status-bad { color: $ugr-bad; text-style: bold; }
+.status-muted { color: $ugr-muted; }
+
+.empty-state {
+    color: $ugr-muted;
+    padding: 1 2;
+    border: dashed $ugr-border;
+}
+
+.detail {
+    border: round $ugr-border;
+    background: $ugr-panel;
+    padding: 0 1;
+    width: 1fr;
+}
+
+#statusbar {
+    height: 1;
+    background: $ugr-panel;
+    color: $ugr-muted;
+    padding: 0 1;
+}
+
+#toolbar {
+    height: 3;
+    margin-bottom: 1;
+}
+
+Button {
+    margin-right: 1;
+}
+
+ModalScreen {
+    align: center middle;
+}
+
+.modal {
+    width: 80;
+    max-width: 90%;
+    border: thick $ugr-accent;
+    background: $ugr-panel;
+    padding: 1 2;
+}
+
+.modal Input {
+    margin: 1 0;
+}
