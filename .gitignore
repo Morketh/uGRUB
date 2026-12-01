@@ -1,1 +1,20 @@
+# ISO images are never committed
 *.iso
+
+# Local provisioning workspace: staged media, manifests, generated menus
+/state/
+
+# Python tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+coverage.xml
+htmlcov/
+.ruff_cache/
+.pdm-build/
+.pdm-python
+
+# OS noise
+.DS_Store
