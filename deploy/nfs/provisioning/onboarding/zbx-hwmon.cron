@@ -3,3 +3,5 @@
 # collection runs here as root and the agent only reads /run/zbx-hwmon.json.
 SHELL=/bin/sh
 * * * * * root /usr/local/bin/zbx-hwmon.py --refresh >/dev/null 2>&1
+# smartctl is slow and unchanged minute to minute; refresh every 10 minutes.
+*/10 * * * * root /usr/local/bin/zbx-smart.py --refresh >/dev/null 2>&1
