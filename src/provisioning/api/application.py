@@ -48,6 +48,7 @@ class PxeSettings:
         log_host: Remote syslog collector for installer debugging, empty when unset.
         log_port: UDP port of that collector.
         serial_console: Whether installer entries also open a serial console.
+        serial_only: Whether that console replaces tty0 instead of mirroring it.
         auto_boot: Whether nested menu levels time out instead of waiting.
         boot_path: Labels selected on the way down when ``auto_boot`` is on.
         serial_baud: Baud rate used for that console.
@@ -74,6 +75,7 @@ class PxeSettings:
     log_host: str = ""
     log_port: int = 514
     serial_console: bool = False
+    serial_only: bool = False
     auto_boot: bool = False
     boot_path: tuple[str, ...] = ()
     serial_baud: int = 115200
@@ -128,6 +130,7 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
             log_host=str(data.get("logging", {}).get("host", "")),
             log_port=int(data.get("logging", {}).get("port", 514) or 514),
             serial_console=bool(data.get("console", {}).get("serial", False)),
+            serial_only=not bool(data.get("console", {}).get("graphical", True)),
             auto_boot=bool(menu.get("auto_boot", False)),
             boot_path=tuple(str(item) for item in menu.get("boot_path", ()) or ()),
             serial_baud=int(data.get("console", {}).get("baud", 115200) or 115200),

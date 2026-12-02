@@ -51,8 +51,9 @@ mount = ""
 http_prefix = ""
 
 # Installer debugging. When `host` is set, every Debian installer menu entry
-# carries log_host=<host> log_port=<port> BOOT_DEBUG=2, so d-i streams its log
-# over UDP syslog while it runs. Leave empty to send nothing.
+# carries log_host=<host> log_port=<port>, so d-i streams its log over UDP syslog
+# while it runs. Leave empty to send nothing. Do not add BOOT_DEBUG here: level 2
+# drops d-i to a shell and an unattended run then waits there forever.
 [logging]
 host = ""
 port = 514

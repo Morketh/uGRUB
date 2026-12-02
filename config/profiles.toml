@@ -12,6 +12,7 @@ description = "Debian 13 LVM build for the TrinityCore BNet VM: toolchain, Docke
 preseed = [
     "profiles/debian/partitioning.cfg",
     "profiles/debian/trinitycore-bnet.cfg",
+    "profiles/debian/sources.cfg",
 ]
 packages = []
 
@@ -23,5 +24,6 @@ description = "Debian 13 general purpose server: management tooling, two sudo ac
 preseed = [
     "profiles/debian/partitioning.cfg",
     "profiles/debian/server.cfg",
+    "profiles/debian/sources.cfg",
 ]
 packages = []

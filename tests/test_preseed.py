@@ -396,6 +396,26 @@ def test_install_disk_is_pinned_so_a_second_disk_cannot_prompt(repo_root: Path) 
         document = compose_preseed(profile, packages=load_package_files(profile.package_files))
         assert document.get("partman-auto/disk") == "/dev/sda", profile_id
         assert document.get("partman-auto/init_automatically_partition") == "regular", profile_id
+        assert document.get("partman-auto-lvm/new_vg_name") == "ugrub-vg", profile_id
+
+
+def test_every_profile_pins_the_same_package_state(repo_root: Path) -> None:
+    """Profiles must resolve packages from the same archive snapshot.
+
+    The live trixie pool replaced python3.13 with a build whose postinst segfaults
+    here; drifting back to it silently breaks pkgsel, so the mirror is part of the
+    contract and not a per-profile preference.
+    """
+    registry = ProfileRegistry.load(repo_root)
+    seen: dict[str, set[str | None]] = {}
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
+        for key in ("mirror/http/hostname", "mirror/http/directory", "apt-setup/security_host", "apt-setup/security_path"):
+            seen.setdefault(key, set()).add(document.get(key))
+    for key, values in seen.items():
+        assert len(values) == 1, f"{key}: {values}"
+        assert None not in values, f"{key} is not preseeded"
 
 
 def test_uefi_and_bootloader_keys_are_preseeded(repo_root: Path) -> None:

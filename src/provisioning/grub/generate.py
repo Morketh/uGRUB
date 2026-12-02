@@ -61,6 +61,10 @@ class GrubOptions:
         log_port: UDP port of that collector.
         serial_console: Mirror the installer on ttyS0 as well as the graphical console.
         serial_baud: Baud rate for that console.
+        serial_only: Use ttyS0 as the sole installer console. d-i draws its menus on
+            every console it finds but only reads keystrokes from the one it owns, so
+            a machine driven over a serial link must not also offer tty0 or the
+            prompt is drawn where nobody can answer it.
         auto_boot: Let every menu level time out instead of waiting for a keypress,
             so a headless machine or a serial-only console reaches a profile
             without a human. Off by default: a nested menu that boots on its own
@@ -85,6 +89,7 @@ class GrubOptions:
     log_port: int = 514
     serial_console: bool = False
     serial_baud: int = 115200
+    serial_only: bool = False
     auto_boot: bool = False
     boot_path: tuple[str, ...] = ()
 
@@ -547,7 +552,11 @@ def _args(entry: MenuEntry, target: str, record, *, iso: bool = False, options: 
             continue
         if argument == "{debug:serial}":
             if target == "pxe" and options is not None and options.serial_console:
-                args.extend(["console=tty0", f"console=ttyS0,{options.serial_baud}n8"])
+                baud = options.serial_baud
+                if options.serial_only:
+                    args.append(f"console=ttyS0,{baud}n8")
+                else:
+                    args.extend(["console=tty0", f"console=ttyS0,{baud}n8"])
             continue
         if argument == "{debug:log}":
             if target == "pxe" and options is not None and options.log_host:
@@ -555,7 +564,6 @@ def _args(entry: MenuEntry, target: str, record, *, iso: bool = False, options: 
                     [
                         f"log_host={options.log_host}",
                         f"log_port={options.log_port}",
-                        "BOOT_DEBUG=2",
                     ]
                 )
             continue

@@ -330,7 +330,10 @@ def test_debian_pxe_boot_fetches_the_served_iso_when_available(repo_root: Path, 
         assert f"fetch=http://192.168.2.104:8080/iso/{debian_iso.name}" in line
         assert "iso-scan" not in line
     preseed = service.profiles.preview("trinitycore-bnet").preseed
-    assert "mirror/http/hostname string deb.debian.org" in preseed
+    # The mirror is pinned by the shared sources fragment (archive snapshot), so
+    # assert a mirror is declared rather than naming one host here.
+    assert "d-i mirror/http/hostname string " in preseed
+    assert "d-i mirror/http/directory string /" in preseed
     assert "preseed/url=" in text
 
 

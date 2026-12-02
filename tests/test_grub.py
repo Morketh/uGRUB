@@ -325,7 +325,7 @@ def test_installer_entries_forward_logs_when_a_collector_is_configured(workspace
     text = rendered.combined_text()
     assert "log_host=192.168.2.210" in text
     assert "log_port=514" in text
-    assert "BOOT_DEBUG=2" in text
+    assert "BOOT_DEBUG" not in text
     assert "preseed/url=" in text
 
 
@@ -352,3 +352,17 @@ def test_installer_entries_mirror_to_serial_when_enabled(workspace: Workspace, d
 
     disabled = render_network_config(pxe_model(record, registry, rules), GrubOptions(), "uefi")
     assert "console=ttyS0" not in disabled.combined_text()
+
+
+def test_serial_only_console_drops_tty0(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """A serial-only console must not leave a second prompt nobody can reach.
+
+    d-i reads keystrokes from one console and mirrors its screen to the others, so
+    offering tty0 and ttyS0 together produces a prompt drawn where it cannot be
+    answered. serial_only removes tty0 from the kernel command line entirely.
+    """
+    record = ingest(workspace, debian_iso, rules, registry, ("pxe",))
+    only = render_network_config(pxe_model(record, registry, rules), GrubOptions(serial_console=True, serial_only=True), "uefi")
+    text = only.combined_text()
+    assert "console=ttyS0,115200n8" in text
+    assert "console=tty0" not in text
