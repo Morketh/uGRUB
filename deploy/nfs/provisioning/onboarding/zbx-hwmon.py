@@ -104,6 +104,7 @@ def from_lm_sensors() -> list[dict[str, object]]:
                     {
                         "id": _slug(f"lm:{adapter}/{chip}:{feature}"),
                         "label": f"{chip} {feature}",
+                        "adapter": adapter,
                         "class": cls,
                         "units": units,
                         "value": float(value),
@@ -150,12 +151,31 @@ def from_ipmi() -> list[dict[str, object]]:
     return found
 
 
+def _disambiguate(readings: list[dict[str, object]]) -> list[dict[str, object]]:
+    """Make labels unique when the same chip+feature exists under several adapters.
+
+    A two-socket board exposes `coretemp-isa-0000` and `coretemp-isa-0001`, each with its
+    own "Core 0 temp2_input". The ids differ (the adapter is part of the id) but the labels
+    did not, so two graphs carried the same name with different numbers - which reads as a
+    duplicate. Only the colliding labels get the adapter prefix, so single-socket hosts and
+    the BMC readings keep their short names.
+    """
+    counts: dict[str, int] = {}
+    for reading in readings:
+        counts[str(reading["label"])] = counts.get(str(reading["label"]), 0) + 1
+    for reading in readings:
+        adapter = reading.pop("adapter", None)
+        if adapter and counts.get(str(reading["label"]), 0) > 1:
+            reading["label"] = f"{adapter} {reading['label']}"
+    return readings
+
+
 def collect() -> list[dict[str, object]]:
     """Merge both sources. IPMI last so an lm-sensors label wins on an identical name."""
     merged: dict[str, dict[str, object]] = {}
     for reading in from_lm_sensors() + from_ipmi():
         merged[str(reading["id"])] = reading
-    return list(merged.values())
+    return _disambiguate(list(merged.values()))
 
 
 def read_cache() -> list[dict[str, object]] | None:
