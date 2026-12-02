@@ -38,7 +38,7 @@ class Session:
         self.keep = keep
         self.directory = root / source.replace(":", "_")
         self.directory.mkdir(parents=True, exist_ok=True)
-        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
         self.path = self.directory / f"{stamp}-{source.replace(':', '_')}.log"
         self.handle = self.path.open("a", encoding="utf-8", buffering=1)
         latest = self.directory / "latest.log"
@@ -48,7 +48,7 @@ class Session:
         self.size = 0
 
     def write(self, payload: str) -> None:
-        stamp = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        stamp = dt.datetime.now(dt.UTC).isoformat(timespec="seconds")
         line = f"{stamp} {self.source} {payload.rstrip()}\n"
         self.handle.write(line)
         self.size += len(line.encode())
@@ -67,7 +67,7 @@ class Session:
             if newer.exists():
                 newer.rename(older)
         self.path.rename(self.directory / f"{name}.1")
-        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
         self.path = self.directory / f"{stamp}-{self.source.replace(':', '_')}.log"
         self.handle = self.path.open("a", encoding="utf-8", buffering=1)
         latest = self.directory / "latest.log"

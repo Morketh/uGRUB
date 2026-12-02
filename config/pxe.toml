@@ -56,3 +56,10 @@ http_prefix = ""
 [logging]
 host = ""
 port = 514
+
+# Serial console for installer debugging. When enabled, Debian installer entries
+# also run on ttyS0 so the installer can be followed from the hypervisor's
+# serial socket while the graphical console stays available.
+[console]
+serial = false
+baud = 115200

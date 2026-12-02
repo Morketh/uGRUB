@@ -59,6 +59,8 @@ class GrubOptions:
         log_host: Remote syslog collector installer messages are sent to; empty
             disables installer log forwarding.
         log_port: UDP port of that collector.
+        serial_console: Mirror the installer on ttyS0 as well as the graphical console.
+        serial_baud: Baud rate for that console.
     """
 
     theme: str = "Stylish"
@@ -73,6 +75,8 @@ class GrubOptions:
     iso_mount: str = ""
     log_host: str = ""
     log_port: int = 514
+    serial_console: bool = False
+    serial_baud: int = 115200
 
     def http_root(self) -> str:
         """Return the GRUB HTTP device expression for the configured server."""
@@ -489,6 +493,10 @@ def _args(entry: MenuEntry, target: str, record, *, iso: bool = False, options: 
             resolved = _live_root_arg(record, target, options)
             if resolved:
                 args.append(resolved)
+            continue
+        if argument == "{debug:serial}":
+            if target == "pxe" and options is not None and options.serial_console:
+                args.extend(["console=tty0", f"console=ttyS0,{options.serial_baud}n8"])
             continue
         if argument == "{debug:log}":
             if target == "pxe" and options is not None and options.log_host:

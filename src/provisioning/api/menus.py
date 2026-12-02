@@ -62,6 +62,8 @@ def grub_options(
         iso_mount=settings.sources_mount,
         log_host=settings.log_host,
         log_port=settings.log_port,
+        serial_console=settings.serial_console,
+        serial_baud=settings.serial_baud,
     )
 
 

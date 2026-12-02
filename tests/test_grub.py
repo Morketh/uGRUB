@@ -305,3 +305,14 @@ def test_removable_media_never_forwards_installer_logs(workspace: Workspace, deb
     record = ingest(workspace, debian_iso, rules, registry, ("usb",))
     rendered = render_removable_config(usb_model(record, registry, rules), GrubOptions(log_host="192.168.2.210"), "uefi")
     assert "log_host=" not in rendered.combined_text()
+
+
+def test_installer_entries_mirror_to_serial_when_enabled(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """A serial console is added only when it is configured."""
+    record = ingest(workspace, debian_iso, rules, registry, ("pxe",))
+    enabled = render_network_config(pxe_model(record, registry, rules), GrubOptions(serial_console=True), "uefi")
+    assert "console=ttyS0,115200n8" in enabled.combined_text()
+    assert "console=tty0" in enabled.combined_text()
+
+    disabled = render_network_config(pxe_model(record, registry, rules), GrubOptions(), "uefi")
+    assert "console=ttyS0" not in disabled.combined_text()

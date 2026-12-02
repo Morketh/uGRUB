@@ -47,6 +47,8 @@ class PxeSettings:
         sources_http_prefix: HTTP path the source repository is served on.
         log_host: Remote syslog collector for installer debugging, empty when unset.
         log_port: UDP port of that collector.
+        serial_console: Whether installer entries also open a serial console.
+        serial_baud: Baud rate used for that console.
     """
 
     http_base: str = DEFAULT_HTTP_BASE
@@ -69,6 +71,8 @@ class PxeSettings:
     sources_http_prefix: str = ""
     log_host: str = ""
     log_port: int = 514
+    serial_console: bool = False
+    serial_baud: int = 115200
 
 
 def load_pxe_settings(repository: Path) -> PxeSettings:
@@ -119,6 +123,8 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
             sources_http_prefix=str(data.get("sources", {}).get("http_prefix", "")),
             log_host=str(data.get("logging", {}).get("host", "")),
             log_port=int(data.get("logging", {}).get("port", 514) or 514),
+            serial_console=bool(data.get("console", {}).get("serial", False)),
+            serial_baud=int(data.get("console", {}).get("baud", 115200) or 115200),
         )
     except (TypeError, ValueError) as exc:
         raise ValidationError(f"invalid value in {path}: {exc}") from exc
