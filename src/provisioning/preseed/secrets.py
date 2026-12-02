@@ -104,7 +104,12 @@ def accounts_snippet(users: Mapping[str, str], primary: str = "") -> str:
         if not password_hash.startswith("$"):
             raise ValidationError(f"user {name!r} needs a crypt(3) hash in the secrets file")
         if name != primary:
-            parts.append(f"in-target useradd -m -s /bin/bash {name}")
+            # Idempotent on purpose. finish-install can run more than once in a boot
+            # (d-i re-enters the menu whenever a step reports itself unconfigured), and
+            # a bare useradd exits 9 with "user already exists" on the second pass --
+            # which fails finish-install again and puts the installer in a loop instead
+            # of finishing. `id -u` makes a re-run a no-op with a zero exit status.
+            parts.append(f"in-target sh -c 'id -u {name} >/dev/null 2>&1 || useradd -m -s /bin/bash {name}'")
         parts.append(f"in-target usermod -aG sudo {name}")
         if name != primary:
             parts.append(f"echo '{name}:{password_hash}' | in-target chpasswd -e")

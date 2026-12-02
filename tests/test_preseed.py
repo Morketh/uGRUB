@@ -229,7 +229,7 @@ def test_trinitycore_late_command_runs_both_halves(repo_root: Path) -> None:
     command = commands[0]
     assert "pkgs.tailscale.com" in command
     assert "apt-get install -y tailscale" in command
-    assert "useradd -m -s /bin/bash zaine" in command
+    assert "id -u zaine >/dev/null 2>&1 || useradd -m -s /bin/bash zaine" in command
     assert "usermod -aG sudo zaine" in command
     assert "chpasswd -e" in command
     assert "<<" not in command
@@ -301,10 +301,26 @@ def test_accounts_snippet_creates_extra_users_in_sudo(tmp_path: Path) -> None:
     from provisioning.preseed.secrets import accounts_snippet
 
     snippet = accounts_snippet({"zaine": "$6$salt$hash", "ops": "$6$salt$hash2"}, primary="admiral")
-    assert "in-target useradd -m -s /bin/bash ops" in snippet
-    assert "in-target useradd -m -s /bin/bash zaine" in snippet
+    assert "id -u ops >/dev/null 2>&1 || useradd -m -s /bin/bash ops" in snippet
+    assert "id -u zaine >/dev/null 2>&1 || useradd -m -s /bin/bash zaine" in snippet
     assert snippet.count("usermod -aG sudo") == 2
     assert "echo 'zaine:$6$salt$hash' | in-target chpasswd -e" in snippet
+
+
+def test_account_creation_is_idempotent() -> None:
+    """A second finish-install pass must not fail the run.
+
+    d-i re-enters the menu whenever a step reports itself unconfigured, and finish-install
+    then runs the late_command again. A bare `useradd` exits 9 on that second pass, which
+    failed finish-install again and left the installer looping in its own menu instead of
+    finishing the install.
+    """
+    from provisioning.preseed.secrets import accounts_snippet
+
+    snippet = accounts_snippet({"zaine": "$6$salt$hash"}, primary="admiral")
+    assert "useradd -m -s /bin/bash zaine" in snippet
+    assert "||" in snippet, "account creation must tolerate an account that already exists"
+    assert "id -u zaine" in snippet, "the guard must test for the account first"
 
 
 def test_accounts_snippet_never_recreates_the_installer_user() -> None:
@@ -338,8 +354,8 @@ def test_accounts_token_replaces_with_the_configured_users(repo_root: Path) -> N
     item = registry.get("server")
     document = compose_preseed(item, packages=load_package_files(item.package_files), users={"alpha": "$6$s$h", "beta": "$6$s$h"})
     command = document.get("preseed/late_command") or ""
-    assert "in-target useradd -m -s /bin/bash alpha" in command
-    assert "in-target useradd -m -s /bin/bash beta" in command
+    assert "id -u alpha >/dev/null 2>&1 || useradd -m -s /bin/bash alpha" in command
+    assert "id -u beta >/dev/null 2>&1 || useradd -m -s /bin/bash beta" in command
 
 
 PARTITIONING_KEYS = (
