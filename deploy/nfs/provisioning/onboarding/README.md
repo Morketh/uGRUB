@@ -82,3 +82,35 @@ Verify with `zbx-hwmon.py --test` (human-readable dump) and
 `sudo -u zabbix /usr/local/bin/zbx-hwmon.py discovery` — the second is what the agent
 actually runs, and it is the only one that proves the sudoers entry works.
 
+## Drive alerting
+
+Metrics alone are not monitoring: the drive template carries seven trigger prototypes per
+discovered disk, so a failing disk raises an event rather than quietly changing a number.
+
+| Trigger | Severity | Condition |
+|---|---|---|
+| SMART health is not PASSED | Disaster | `health <> 1` (recovers on `= 1`) |
+| SMART data not received | Average | `nodata(health, 15m)` |
+| pending sectors detected | High | `> {$SMART.PENDING.MAX}` (0) |
+| uncorrected media errors | High | `> {$SMART.MEDIA.MAX}` (0) |
+| temperature above N | Average | `> {$SMART.TEMP.MAX}` (55 °C) |
+| reallocated sectors | Warning | `> {$SMART.REALLOC.MAX}` (0) |
+| grown defect list entries | Warning | `> {$SMART.DEFECTS.MAX}` (0) |
+
+Thresholds are template macros (`{$SMART.*}`), so they are tuned in one place, not by
+editing trigger expressions.
+
+All drive triggers carry `scope=smart`, and the enabled action **Drive health alerts
+(Discord)** matches that tag and delivers to the Admin user's Discord webhook. This is a
+dedicated action on purpose: the two pre-existing actions on the server are disabled, and
+re-enabling a global one would have resumed every other alert as a side effect.
+
+Adding a trigger prototype to a template that already discovered its devices changes
+nothing until low-level discovery runs again — the existing items get the new trigger only
+on the next discovery pass. Shorten the rule's delay, wait one cycle, then restore it.
+
+Verification that the path works, without waiting for a real disk to fail: create a
+throwaway host trigger carrying `scope=smart` whose expression is always true, confirm the
+event appears and `alert.get` reports `status=1` (sent), then delete the trigger.
+
+
