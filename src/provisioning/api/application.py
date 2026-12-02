@@ -45,6 +45,8 @@ class PxeSettings:
         bios_bootfile: Bootfile name at the TFTP root for legacy BIOS clients.
         sources_mount: Read-only ISO repository path, empty when unset.
         sources_http_prefix: HTTP path the source repository is served on.
+        log_host: Remote syslog collector for installer debugging, empty when unset.
+        log_port: UDP port of that collector.
     """
 
     http_base: str = DEFAULT_HTTP_BASE
@@ -65,6 +67,8 @@ class PxeSettings:
     bios_bootfile: str = "grub/i386-pc/core.0"
     sources_mount: str = ""
     sources_http_prefix: str = ""
+    log_host: str = ""
+    log_port: int = 514
 
 
 def load_pxe_settings(repository: Path) -> PxeSettings:
@@ -113,6 +117,8 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
             bios_bootfile=str(tftp.get("bios_bootfile", "grub/i386-pc/core.0")),
             sources_mount=str(data.get("sources", {}).get("mount", "")),
             sources_http_prefix=str(data.get("sources", {}).get("http_prefix", "")),
+            log_host=str(data.get("logging", {}).get("host", "")),
+            log_port=int(data.get("logging", {}).get("port", 514) or 514),
         )
     except (TypeError, ValueError) as exc:
         raise ValidationError(f"invalid value in {path}: {exc}") from exc

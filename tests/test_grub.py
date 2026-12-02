@@ -280,3 +280,28 @@ def test_usb_config_boots_both_firmwares_from_one_file(workspace: Workspace, deb
 def _entry_bodies(text: str) -> list[str]:
     """Return every boot command, ignoring provenance headers."""
     return [line.strip() for line in text.splitlines() if line.strip().startswith(("linux ", "initrd ", "kfreebsd ", "configfile "))]
+
+
+def test_installer_entries_forward_logs_when_a_collector_is_configured(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """A configured collector adds the d-i remote syslog parameters to PXE entries."""
+    record = ingest(workspace, debian_iso, rules, registry, ("pxe",))
+    rendered = render_network_config(pxe_model(record, registry, rules), GrubOptions(log_host="192.168.2.210"), "uefi")
+    text = rendered.combined_text()
+    assert "log_host=192.168.2.210" in text
+    assert "log_port=514" in text
+    assert "BOOT_DEBUG=2" in text
+    assert "preseed/url=" in text
+
+
+def test_installer_entries_do_not_log_without_a_collector(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """No collector configured means no extra kernel arguments."""
+    record = ingest(workspace, debian_iso, rules, registry, ("pxe",))
+    rendered = render_network_config(pxe_model(record, registry, rules), GrubOptions(), "uefi")
+    assert "log_host=" not in rendered.combined_text()
+
+
+def test_removable_media_never_forwards_installer_logs(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """Remote logging is a PXE debugging aid; USB installs must not carry it."""
+    record = ingest(workspace, debian_iso, rules, registry, ("usb",))
+    rendered = render_removable_config(usb_model(record, registry, rules), GrubOptions(log_host="192.168.2.210"), "uefi")
+    assert "log_host=" not in rendered.combined_text()

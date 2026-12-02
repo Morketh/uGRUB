@@ -56,6 +56,9 @@ class GrubOptions:
             when the repository is not served.
         iso_mount: Filesystem path of that repository, used to map a source
             ISO path onto ``iso_base_url``.
+        log_host: Remote syslog collector installer messages are sent to; empty
+            disables installer log forwarding.
+        log_port: UDP port of that collector.
     """
 
     theme: str = "Stylish"
@@ -68,6 +71,8 @@ class GrubOptions:
     preseed_prefix: str = "/preseed"
     iso_base_url: str = ""
     iso_mount: str = ""
+    log_host: str = ""
+    log_port: int = 514
 
     def http_root(self) -> str:
         """Return the GRUB HTTP device expression for the configured server."""
@@ -484,6 +489,16 @@ def _args(entry: MenuEntry, target: str, record, *, iso: bool = False, options: 
             resolved = _live_root_arg(record, target, options)
             if resolved:
                 args.append(resolved)
+            continue
+        if argument == "{debug:log}":
+            if target == "pxe" and options is not None and options.log_host:
+                args.extend(
+                    [
+                        f"log_host={options.log_host}",
+                        f"log_port={options.log_port}",
+                        "BOOT_DEBUG=2",
+                    ]
+                )
             continue
         match = PRESEED_TOKEN.search(argument)
         if match:

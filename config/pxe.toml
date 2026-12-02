@@ -49,3 +49,10 @@ label = "MULTIBOOT"
 # `http_prefix`. Leave both empty when the installer fetches from a mirror.
 mount = ""
 http_prefix = ""
+
+# Installer debugging. When `host` is set, every Debian installer menu entry
+# carries log_host=<host> log_port=<port> BOOT_DEBUG=2, so d-i streams its log
+# over UDP syslog while it runs. Leave empty to send nothing.
+[logging]
+host = ""
+port = 514

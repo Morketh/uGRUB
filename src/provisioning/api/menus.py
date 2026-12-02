@@ -60,6 +60,8 @@ def grub_options(
         preseed_prefix=settings.preseed_prefix,
         iso_base_url=iso_base_url,
         iso_mount=settings.sources_mount,
+        log_host=settings.log_host,
+        log_port=settings.log_port,
     )
 
 
