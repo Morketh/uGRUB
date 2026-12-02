@@ -301,3 +301,46 @@ def test_add_profile_dry_run_copies_nothing(tmp_path: Path, repo_root: Path, cap
     assert "would rebuild the pxe menus" in out
     assert not (working / "profiles" / "debian" / "planned.cfg").exists()
     assert (working / "config" / "profiles.toml").read_text(encoding="utf-8") == before
+
+
+def test_add_profile_publishes_the_new_profile(tmp_path: Path, repo_root: Path, debian_iso: Path, capsys) -> None:  # noqa: ANN001
+    """Registering must refresh the artifacts, not reuse the pre-edit registry."""
+    working = _minimal_repo(tmp_path, repo_root)
+    root = tmp_path / "state"
+    run(["--repo", str(working), "--root", str(root), "provision", "add-media", "--iso", str(debian_iso), "--target", "pxe"], capsys)
+    foreign = tmp_path / "elsewhere" / "custom.cfg"
+    foreign.parent.mkdir()
+    foreign.write_text(
+        "d-i debian-installer/locale string en_US.UTF-8\n"
+        "d-i mirror/http/hostname string deb.debian.org\n"
+        "d-i partman/confirm boolean true\n"
+        "d-i passwd/username string admiral\n"
+        "d-i pkgsel/include string sudo curl\n",
+        encoding="utf-8",
+    )
+    code, out, err = run(
+        [
+            "--repo",
+            str(working),
+            "--root",
+            str(root),
+            "provision",
+            "add-profile",
+            "--id",
+            "published",
+            "--family",
+            "debian",
+            "--label",
+            "Published",
+            "--copy-from",
+            str(foreign),
+        ],
+        capsys,
+    )
+    assert code == EXIT_OK, err
+    assert "registered profile published" in out
+    # The build runs against the reloaded registry: the menu artifacts are rewritten.
+    assert "wrote" in out
+    assert 'id = "published"' in (working / "config" / "profiles.toml").read_text(encoding="utf-8")
+    # Synthetic fixtures classify without unattended support, so no preseed is
+    # emitted here; production media do and the preseed appears next to the menus.

@@ -307,6 +307,9 @@ def cmd_add_profile(args: argparse.Namespace) -> int:
         print(f"copied preseed to {copied.relative_to(context.repo).as_posix()}")
     print(f"registered profile {args.id}")
     if args.build:
+        # The registry was read before this command appended to it; reload so the
+        # menus and preseed artifacts include the profile that was just added.
+        context = Context.load(args)
         written = MenuService(context.app).write(("pxe",), _grub_options(args, context.app))
         for path in written:
             print(f"wrote {path}")
