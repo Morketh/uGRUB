@@ -588,7 +588,13 @@ def _args(entry: MenuEntry, target: str, record, *, iso: bool = False, options: 
                 if options.serial_only:
                     args.append(f"console=ttyS0,{baud}n8")
                 else:
-                    args.extend(["console=tty0", f"console=ttyS0,{baud}n8"])
+                    # /dev/console is the LAST console named on the command line, and
+                    # that is where the installer writes its dialogs. Naming tty0 last
+                    # keeps the machine's own screen live; the serial port still
+                    # receives every kernel message, which is enough to follow a boot.
+                    # The other order leaves a screen frozen on the last kernel line,
+                    # which reads as a hang and is what operators actually reported.
+                    args.extend([f"console=ttyS0,{baud}n8", "console=tty0"])
             continue
         if argument == "{debug:log}":
             if target == "pxe" and options is not None and options.log_host:
