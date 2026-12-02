@@ -244,7 +244,7 @@ def render_removable_config(model: MenuModel, options: GrubOptions, firmware: st
     rendered.files = _render_levels(
         tree,
         preseed_files=preseed_files,
-        render_entry=lambda entry, distro: _usb_entry(entry, distro, preseed_files),
+        render_entry=lambda entry, distro: _firmware_entry(entry, firmware, lambda: _usb_entry(entry, distro, preseed_files)),
         nav_ref=lambda key: f"($root)/boot/grub/{_level_path(key)}",
     )
     rendered.text = _assemble(header, tree, nav_ref=lambda key: f"($root)/boot/grub/{_level_path(key)}")
@@ -293,7 +293,7 @@ def render_network_config(model: MenuModel, options: GrubOptions, firmware: str 
     rendered.files = _render_levels(
         tree,
         preseed_files=preseed_files,
-        render_entry=lambda entry, distro: _pxe_entry(entry, distro, options, preseed_files),
+        render_entry=lambda entry, distro: _firmware_entry(entry, firmware, lambda: _pxe_entry(entry, distro, options, preseed_files)),
         nav_ref=nav_ref,
         auto_boot=options.auto_boot,
         timeout=options.timeout,
@@ -506,6 +506,14 @@ def _font_lines(theme_root: str) -> str:
 
 def _usb_entry(entry: MenuEntry, distro: DistroNode, preseed_files: list[str]) -> list[str]:
     """Render one removable-media boot entry."""
+    if entry.loader:
+        # A standalone image is staged next to the GRUB configuration rather than
+        # inside an ISO, so it is loaded straight from the boot partition.
+        return [
+            f'menuentry "{entry.label}" --class {_class(distro.label)} {{',
+            f"  {entry.loader} ($root)/boot/grub/tools/{entry.path}",
+            "}",
+        ]
     record = _record_for(distro, entry)
     iso_path = _usb_iso_path(record)
     lines = [f'menuentry "{_entry_label(entry, preseed_files)}" --class {_class(distro.label)} {{']
@@ -523,8 +531,20 @@ def _usb_entry(entry: MenuEntry, distro: DistroNode, preseed_files: list[str]) -
 
 def _pxe_entry(entry: MenuEntry, distro: DistroNode, options: GrubOptions, preseed_files: list[str]) -> list[str]:
     """Render one network boot entry."""
-    record = _record_for(distro, entry)
     http_root = options.http_root()
+    if entry.loader:
+        # Diagnostics ship a firmware image instead of a kernel: a UEFI
+        # application is chainloaded, a BIOS image is loaded through the 16-bit
+        # boot protocol.
+        # Tool images live in the same media tree as installer payloads, so the
+        # target segment is part of their served path.
+        image = f"{http_root}{options.media_prefix}/pxe/{entry.path}"
+        return [
+            f'menuentry "{entry.label}" --class {_class(distro.label)} {{',
+            f"  {entry.loader} {image}",
+            "}",
+        ]
+    record = _record_for(distro, entry)
     payload = f"{http_root}{_staged_path(record, 'pxe')}/payload"
     lines = [f'menuentry "{_entry_label(entry, preseed_files)}" --class {_class(distro.label)} {{']
     lines.append(f"  linux {payload}/{Path(entry.kernel).name} {_args(entry, 'pxe', record, options=options)}".rstrip())
@@ -532,6 +552,18 @@ def _pxe_entry(entry: MenuEntry, distro: DistroNode, options: GrubOptions, prese
         lines.append(f"  initrd {payload}/{Path(entry.initrd).name}")
     lines.append("}")
     return lines
+
+
+def _firmware_entry(entry: MenuEntry, firmware: str, render) -> list[str]:  # noqa: ANN001
+    """Render an entry, skipping images that belong to the other firmware.
+
+    A UEFI application cannot run on BIOS and a 32-bit BIOS image cannot run on
+    UEFI, so offering either one in the wrong menu only produces a boot failure
+    at the moment an operator is already in trouble.
+    """
+    if entry.firmware and entry.firmware != firmware:
+        return []
+    return render()
 
 
 def _entry_label(entry: MenuEntry, preseed_files: list[str]) -> str:

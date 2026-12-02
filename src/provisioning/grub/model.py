@@ -7,6 +7,7 @@ about paths, UUIDs or protocols.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from provisioning.media.detect import ClassificationRules
@@ -44,6 +45,12 @@ class MenuEntry:
         group: Submenu the entry belongs to, empty when it sits directly in
             its distribution menu. Entries sharing a group are rendered as one
             submenu instead of a run of long labels.
+        loader: Bootloader verb for a standalone tool image, ``chainload`` or
+            ``linux16``. Empty for kernel/initrd entries.
+        path: Tool image path relative to the served media prefix.
+        firmware: Firmware the entry is valid on, ``bios`` or ``uefi``; empty
+            means either. A UEFI application and a 32-bit BIOS image are not
+            interchangeable, so a menu must not offer the other one.
     """
 
     label: str
@@ -54,6 +61,45 @@ class MenuEntry:
     initrd: str
     args: tuple[str, ...] = ()
     group: str = ""
+    loader: str = ""
+    path: str = ""
+    firmware: str = ""
+
+
+@dataclass(frozen=True)
+class ToolEntry:
+    """One bootable image that is not a kernel and initrd pair.
+
+    Attributes:
+        label: Entry label.
+        loader: Bootloader verb, ``chainloader`` for a standalone image or
+            ``linux16`` for an image using the Linux 16-bit boot protocol.
+        path: Image path relative to the served media prefix.
+        firmware: Firmware the image boots on, ``bios`` or ``uefi``; empty means
+            either.
+    """
+
+    label: str
+    loader: str
+    path: str
+    firmware: str = ""
+
+
+@dataclass(frozen=True)
+class ToolNode:
+    """A set of tool images shown as one distribution in a category.
+
+    Attributes:
+        label: Display label, for example ``MemTest86``.
+        category: Category id the tool appears under.
+        family: Family id inside that category.
+        entries: Images offered for this tool.
+    """
+
+    label: str
+    category: str
+    family: str
+    entries: tuple[ToolEntry, ...]
 
 
 @dataclass
@@ -122,6 +168,7 @@ def build_menu_model(
     target: str,
     *,
     include_unattended: bool = True,
+    tools: Sequence[ToolNode] = (),
 ) -> MenuModel:
     """Build the logical menu for one deployment target.
 
@@ -211,6 +258,36 @@ def build_menu_model(
                         group=UNATTENDED_LABEL,
                     )
                 )
+
+    for tool in tools:
+        if not tool.entries:
+            continue
+        category_node = categories.setdefault(
+            tool.category,
+            CategoryNode(category=tool.category, label=rules.category_label(tool.category), order=rules.category_order(tool.category)),
+        )
+        family_node = families.get((tool.category, tool.family))
+        if family_node is None:
+            family_label = str(rules.families.get(tool.family, {}).get("label", tool.family.title()))
+            family_node = FamilyNode(family=tool.family, label=family_label)
+            families[(tool.category, tool.family)] = family_node
+            category_node.families.append(family_node)
+        distro_node = DistroNode(label=tool.label)
+        family_node.distros.append(distro_node)
+        for item in tool.entries:
+            distro_node.entries.append(
+                MenuEntry(
+                    label=item.label,
+                    kind="tool",
+                    media_id="",
+                    profile_id=None,
+                    kernel="",
+                    initrd="",
+                    loader=item.loader,
+                    path=item.path,
+                    firmware=item.firmware,
+                )
+            )
 
     model.categories = sorted(categories.values(), key=lambda node: (node.order, node.category))
     for category in model.categories:

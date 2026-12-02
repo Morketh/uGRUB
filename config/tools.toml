@@ -1,0 +1,27 @@
+# Standalone bootable images offered next to the install media.
+#
+# These are not kernels. `chainloader` loads a UEFI application; `linux16` loads
+# an image built for the Linux 16-bit boot protocol. The files are small vendor
+# artefacts rather than ISOs, so they are staged by hand under
+# `<state>/media/<target>/<path>/<file>` and served from the media prefix.
+#
+# `firmware` keeps an image out of a menu it cannot boot on: a UEFI application
+# will not run on BIOS and a 32-bit BIOS image will not run on UEFI.
+
+[tools.memtest86]
+label = "MemTest86"
+category = "diagnostics"
+family = "utility"
+path = "diagnostics/utility/memtest86"
+
+[tools.memtest86.entries.uefi]
+label = "MemTest86 11.7 (UEFI)"
+loader = "chainloader"
+file = "BOOTX64.efi"
+firmware = "uefi"
+
+[tools.memtest86.entries.bios]
+label = "MemTest86 4.3.7 (Legacy BIOS)"
+loader = "linux16"
+file = "memtest"
+firmware = "bios"

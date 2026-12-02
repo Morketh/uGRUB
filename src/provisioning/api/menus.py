@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -15,10 +16,57 @@ from provisioning.deployment.pxe import HttpPaths, NetworkOptions, PxeBackend
 from provisioning.deployment.usb import UsbBackend
 from provisioning.errors import ValidationError
 from provisioning.grub.generate import GrubOptions, render_network_config, render_removable_config
-from provisioning.grub.model import MenuModel, build_menu_model
+from provisioning.grub.model import MenuModel, ToolEntry, ToolNode, build_menu_model
 
 TARGETS = ("usb", "pxe")
 FIRMWARES = ("bios", "uefi")
+
+TOOL_LOADERS = ("chainloader", "linux16")
+
+
+def load_tools(config_dir: Path) -> tuple[ToolNode, ...]:
+    """Read ``config/tools.toml`` into menu tool nodes.
+
+    Args:
+        config_dir: Directory holding the deployment configuration.
+
+    Returns:
+        One node per tool, empty when the file is absent.
+
+    Raises:
+        ValidationError: If an entry is incomplete or asks for an unknown loader.
+    """
+    path = config_dir / "tools.toml"
+    if not path.is_file():
+        return ()
+    document = tomllib.loads(path.read_text(encoding="utf-8"))
+    nodes: list[ToolNode] = []
+    # Declaration order is the menu order: firmware images are listed in the
+    # order an operator is expected to try them.
+    for tool_id, table in document.get("tools", {}).items():
+        directory = str(table.get("path", tool_id)).strip("/")
+        entries: list[ToolEntry] = []
+        for entry_id, item in table.get("entries", {}).items():
+            label = str(item.get("label", "")).strip()
+            loader = str(item.get("loader", "chainloader")).strip()
+            filename = str(item.get("file", "")).strip()
+            firmware = str(item.get("firmware", "")).strip()
+            if not label or not filename:
+                raise ValidationError(f"tools.toml: {tool_id}.{entry_id} needs label and file")
+            if loader not in TOOL_LOADERS:
+                raise ValidationError(f"tools.toml: {tool_id}.{entry_id} has unknown loader {loader!r}; expected one of {', '.join(TOOL_LOADERS)}")
+            if firmware not in ("", *FIRMWARES):
+                raise ValidationError(f"tools.toml: {tool_id}.{entry_id} has unknown firmware {firmware!r}")
+            entries.append(ToolEntry(label=label, loader=loader, path=f"{directory}/{filename}", firmware=firmware))
+        nodes.append(
+            ToolNode(
+                label=str(table.get("label", tool_id)),
+                category=str(table.get("category", "diagnostics")),
+                family=str(table.get("family", "utility")),
+                entries=tuple(entries),
+            )
+        )
+    return tuple(nodes)
 
 
 def grub_options(
@@ -121,7 +169,8 @@ class MenuService:
         if target not in TARGETS:
             raise ValidationError(f"unknown deployment target: {target}")
         records = list(self.app.manifest.records.values())
-        return build_menu_model(records, self.app.registry, self.app.rules, target)
+        tools = load_tools(self.app.repository / "config")
+        return build_menu_model(records, self.app.registry, self.app.rules, target, tools=tools)
 
     def preview(self, target: str, firmware: str, options: GrubOptions) -> str:
         """Render a menu for preview without writing anything.
