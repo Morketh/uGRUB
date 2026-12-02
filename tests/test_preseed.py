@@ -340,3 +340,106 @@ def test_accounts_token_replaces_with_the_configured_users(repo_root: Path) -> N
     command = document.get("preseed/late_command") or ""
     assert "in-target useradd -m -s /bin/bash alpha" in command
     assert "in-target useradd -m -s /bin/bash beta" in command
+
+
+PARTITIONING_KEYS = (
+    "partman-auto/method",
+    "partman-auto/choose_recipe",
+    "partman-auto/disk",
+    "partman-auto/init_automatically_partition",
+    "partman-efi/non_efi_system",
+    "grub-installer/bootdev",
+    "grub-installer/only_debian",
+    "grub-installer/with_other_os",
+)
+
+
+def test_partitioning_fragment_is_shared_and_first(repo_root: Path) -> None:
+    """Both Debian profiles take partitioning from the one shared fragment."""
+    registry = ProfileRegistry.load(repo_root)
+    shared = repo_root / "profiles" / "debian" / "partitioning.cfg"
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        assert profile.preseed_files[0] == shared, profile_id
+    assert registry.ids() == ["server", "trinitycore-bnet"]
+
+
+def test_profiles_delegate_partitioning_to_the_installer(repo_root: Path) -> None:
+    """LVM + atomic recipe, with no preseeded recipe or label of our own.
+
+    A preseeded expert_recipe (or a preseeded label) applies to both firmwares
+    and would override the firmware-specific recipe and label d-i selects from
+    archdetect, which is the regression this guards against.
+    """
+    registry = ProfileRegistry.load(repo_root)
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
+        assert document.get("partman-auto/method") == "lvm", profile_id
+        assert document.get("partman-auto/choose_recipe") == "atomic", profile_id
+        assert document.get("partman-auto/expert_recipe") is None, profile_id
+        assert document.get("partman-partitioning/choose_label") is None, profile_id
+        assert document.get("partman-partitioning/default_label") is None, profile_id
+
+
+def test_install_disk_is_pinned_so_a_second_disk_cannot_prompt(repo_root: Path) -> None:
+    """An unattended run must not stop at "which disk should be partitioned?".
+
+    partman-auto only acts on its own when the machine has exactly one disk; the
+    test VM carries a second disk, and without this key the installer waited at a
+    question while the syslog went silent. The pin lives in the shared fragment so
+    every profile inherits it.
+    """
+    registry = ProfileRegistry.load(repo_root)
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
+        assert document.get("partman-auto/disk") == "/dev/sda", profile_id
+        assert document.get("partman-auto/init_automatically_partition") == "regular", profile_id
+
+
+def test_uefi_and_bootloader_keys_are_preseeded(repo_root: Path) -> None:
+    """The EFI escape hatch and the bootloader device are set for both profiles."""
+    registry = ProfileRegistry.load(repo_root)
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
+        assert document.get("partman-efi/non_efi_system") == "true", profile_id
+        assert document.get("grub-installer/bootdev") == "default", profile_id
+
+
+def test_every_partitioning_key_is_identical_across_profiles(repo_root: Path) -> None:
+    """Firmware handling must not drift between profiles."""
+    registry = ProfileRegistry.load(repo_root)
+    values: dict[str, list[str | None]] = {key: [] for key in PARTITIONING_KEYS}
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        document = compose_preseed(profile, packages=load_package_files(profile.package_files))
+        for key in PARTITIONING_KEYS:
+            values[key].append(document.get(key))
+    for key, seen in values.items():
+        assert len(set(seen)) == 1, f"{key}: {seen}"
+
+
+def test_no_profile_fragment_prescribes_a_partition_layout(repo_root: Path) -> None:
+    """No fragment may reintroduce an expert recipe or a fixed boot partition."""
+    registry = ProfileRegistry.load(repo_root)
+    forbidden = ("partman-auto/expert_recipe", "method{ efi }", "method{ biosgrub }", "mountpoint{ /boot/efi }")
+    for profile_id in registry.ids():
+        for path in registry.get(profile_id).preseed_files:
+            statements = "\n".join(line.split("#", 1)[0] for line in path.read_text(encoding="utf-8").splitlines())
+            for token in forbidden:
+                assert token not in statements, f"{path} contains {token}"
+
+
+def test_generated_partitioning_is_installer_owned(repo_root: Path) -> None:
+    """The served preseed carries the delegation, not a layout of its own."""
+    registry = ProfileRegistry.load(repo_root)
+    for profile_id in registry.ids():
+        profile = registry.get(profile_id)
+        text = compose_preseed(profile, packages=load_package_files(profile.package_files)).render(profile_id=profile_id)
+        assert "d-i partman-auto/method string lvm" in text
+        assert "d-i partman-auto/choose_recipe select atomic" in text
+        assert "expert_recipe" not in text
+        assert "d-i partman-efi/non_efi_system boolean true" in text
+        assert "d-i grub-installer/bootdev string default" in text
