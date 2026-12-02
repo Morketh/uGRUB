@@ -105,6 +105,12 @@ All drive triggers carry `scope=smart`, and the enabled action **Drive health al
 dedicated action on purpose: the two pre-existing actions on the server are disabled, and
 re-enabling a global one would have resumed every other alert as a side effect.
 
+Zabbix dashboard pages use a **72-column** grid. A widget created with the default
+`width: 24` occupies a third of the page and its graphs render squeezed, which reads as
+"the graphs are shrunk" rather than as a sizing mistake. Copy the geometry from a stock
+template dashboard instead of inventing it: `w=36 h=5` for two side-by-side graphs, `w=72`
+for a single full-width one.
+
 Adding a trigger prototype to a template that already discovered its devices changes
 nothing until low-level discovery runs again — the existing items get the new trigger only
 on the next discovery pass. Shorten the rule's delay, wait one cycle, then restore it.
