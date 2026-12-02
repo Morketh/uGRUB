@@ -397,6 +397,9 @@ def test_install_disk_is_pinned_so_a_second_disk_cannot_prompt(repo_root: Path) 
         assert document.get("partman-auto/disk") == "/dev/sda", profile_id
         assert document.get("partman-auto/init_automatically_partition") == "regular", profile_id
         assert document.get("partman-auto-lvm/new_vg_name") == "ugrub-vg", profile_id
+        # An unattended run cannot answer apt-setup's "Cannot access repository"
+        # prompt, and an archived snapshot has no usable security or -updates suite.
+        assert document.get("apt-setup/services-select") == "none", profile_id
 
 
 def test_every_profile_pins_the_same_package_state(repo_root: Path) -> None:
@@ -411,7 +414,7 @@ def test_every_profile_pins_the_same_package_state(repo_root: Path) -> None:
     for profile_id in registry.ids():
         profile = registry.get(profile_id)
         document = compose_preseed(profile, packages=load_package_files(profile.package_files))
-        for key in ("mirror/http/hostname", "mirror/http/directory", "apt-setup/security_host", "apt-setup/security_path"):
+        for key in ("mirror/http/hostname", "mirror/http/directory", "apt-setup/services-select"):
             seen.setdefault(key, set()).add(document.get(key))
     for key, values in seen.items():
         assert len(values) == 1, f"{key}: {values}"
