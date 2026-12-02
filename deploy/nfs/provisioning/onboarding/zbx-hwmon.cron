@@ -1,0 +1,5 @@
+# Refresh the hardware-sensor cache read by the Zabbix agent.
+# Passive checks get the server's 3 s timeout; ipmitool can exceed it, so the expensive
+# collection runs here as root and the agent only reads /run/zbx-hwmon.json.
+SHELL=/bin/sh
+* * * * * root /usr/local/bin/zbx-hwmon.py --refresh >/dev/null 2>&1

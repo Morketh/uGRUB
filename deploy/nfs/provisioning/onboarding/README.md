@@ -36,3 +36,49 @@ fully supported by an 8.0 server.
    interface, `tls_accept` and template list are checked.
 5. Nothing is created in production for a test. `--self-test` creates a host prefixed
    `onboard-selftest-` and deletes it from an exit trap.
+
+## Drive, network and hardware-sensor data
+
+The stock `Linux by Zabbix agent` (8.0-3) template collects CPU, memory and filesystem but
+leaves network traffic and block-device charts empty on these nodes. Its interface and disk
+subtrees are dependent items built on `net.if.get` and `vfs.dev.get`, which agent 7.0.22 —
+the newest version packaged for trixie — does not implement. The agent answers
+`Unknown metric net.if.get`, so the discovery produces nothing and no error surfaces on the
+host. There is no agent 8.0 package for trixie on repo.zabbix.com, so the agent cannot be
+upgraded to match.
+
+`Proxmox host extras (passive)` supplies the missing pieces with keys the 7.0 agent does
+have (the same keys the working 7.0 template uses for interfaces):
+
+| Discovery | Items | Key |
+|---|---|---|
+| `net.if.discovery` | traffic in/out (bits/s), errors, dropped, collisions | `net.if.in[{#IFNAME}]`, `net.if.out[{#IFNAME}]`, `net.if.in[{#IFNAME},errors]` … |
+| `vfs.dev.discovery` | read/write IOPS and throughput | `vfs.dev.read[{#DEVNAME},operations]`, `vfs.dev.read[{#DEVNAME},sectors]` … |
+| `hwmon.discovery` | every temperature, fan and voltage found | `hwmon.value[{#ID}]` |
+
+Deploy three files plus a dependency set on each node:
+
+```
+smartmontools lm-sensors ipmitool nvme-cli            # apt
+/usr/local/bin/zbx-hwmon.py                           # zbx-hwmon.py
+/usr/local/bin/zbx-smartctl                           # wrapper: sudo -n /usr/sbin/smartctl
+/etc/sudoers.d/zabbix-hwmon                           # 0440, zabbix-hwmon.sudoers
+/etc/zabbix/zabbix_agent2.d/hwmon.conf                # zbx-agent-hwmon.conf
+```
+
+`zbx-hwmon.py discovery` merges two sources, because neither covers a server alone:
+`sensors -j` gives CPU package and core temperatures plus the ACPI power meter, and
+`ipmitool sdr` gives what only the BMC knows — ambient/inlet temperature and fan RPM. Run
+`sensors-detect --auto` and `modprobe coretemp ipmi_devintf ipmi_si` first, or both
+sources are empty. Discrete BMC sensors (`0x01`, `State Deasserted`, `disabled`) are
+skipped: they are power-good and presence bits, not measurements, and this generation of
+board exposes no numeric voltage rails.
+
+Drive health and temperature come from the stock `SMART by Zabbix agent 2` template, whose
+discovery is passive. It shells out to `smartctl`, which needs root; `Plugins.Smart.Path`
+points at the wrapper so the agent stays unprivileged.
+
+Verify with `zbx-hwmon.py --test` (human-readable dump) and
+`sudo -u zabbix /usr/local/bin/zbx-hwmon.py discovery` — the second is what the agent
+actually runs, and it is the only one that proves the sudoers entry works.
+

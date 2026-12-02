@@ -1,0 +1,5 @@
+#!/bin/sh
+# zabbix-agent2 runs as `zabbix`; the SMART plugin shells out to smartctl, which needs
+# root to open the disks (and to pass the megaraid pass-through for RAID members).
+# Plugins.Smart.Path points here so the plugin gets root without running as root.
+exec /usr/bin/sudo -n /usr/sbin/smartctl "$@"

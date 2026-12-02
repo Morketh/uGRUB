@@ -1,0 +1,2 @@
+# Let the Zabbix agent read drive SMART data and BMC sensors. Commands only, no shell.
+zabbix ALL=(root) NOPASSWD: /usr/sbin/smartctl, /usr/bin/ipmitool
