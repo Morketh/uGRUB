@@ -65,6 +65,21 @@ what lets every nested level carry its own navigation:
   the top-level menu.
 * Level files set `timeout=-1`, so a nested menu never boots on its own.
 
+`[menu] auto_boot` changes that: every level then takes an entry after
+`[menu] timeout` seconds, and `[menu] boot_path` names which entry to take at each
+level, top-down. With
+
+```toml
+[menu]
+auto_boot = true
+timeout = 10
+boot_path = ["Production", "Debian", "Debian 13.3.0", "Unattended Collective Installer", "Server"]
+```
+
+a machine boots the Server profile of Debian 13.3.0 with no keypress, which is what
+a headless box or a console redirected to serial needs — GRUB cannot be driven over
+a serial-only display. Leave `auto_boot` off for interactive servers.
+
 Installer profiles (`Minimal`, `Server`, `Workstation`, ...) are grouped under
 `Unattended Collective Installer` at their distribution level instead of
 appearing as `Unattended Collective Installer: <profile>` entries that would be

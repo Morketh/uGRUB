@@ -64,6 +64,8 @@ def grub_options(
         log_port=settings.log_port,
         serial_console=settings.serial_console,
         serial_baud=settings.serial_baud,
+        auto_boot=settings.auto_boot,
+        boot_path=settings.boot_path,
     )
 
 

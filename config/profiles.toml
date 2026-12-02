@@ -10,6 +10,7 @@ family = "debian"
 label = "TrinityCore BNet"
 description = "Debian 13 LVM build for the TrinityCore BNet VM: toolchain, Docker, Tailscale and the zaine account."
 preseed = [
+    "profiles/debian/partitioning.cfg",
     "profiles/debian/trinitycore-bnet.cfg",
 ]
 packages = []
@@ -20,6 +21,7 @@ family = "debian"
 label = "Server"
 description = "Debian 13 general purpose server: management tooling, two sudo accounts, no build toolchain."
 preseed = [
+    "profiles/debian/partitioning.cfg",
     "profiles/debian/server.cfg",
 ]
 packages = []

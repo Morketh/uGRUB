@@ -495,6 +495,8 @@ silent fallback.
 | `[network] netmask` | `255.255.255.0` | netmask for that range |
 | `[menu] theme` | `Stylish` | theme directory under `grub/themes` |
 | `[menu] timeout` | `10` | menu timeout in seconds |
+| `[menu] auto_boot` | `false` | let every menu level time out instead of waiting for a keypress |
+| `[menu] boot_path` | `[]` | labels selected top-down when `auto_boot` is on, e.g. `["Production", "Debian", "Debian 13.3.0", "Unattended Collective Installer", "Server"]` |
 | `[usb] mount_root` | `/mnt/ugrub` | default mount root for the physical USB workflow |
 | `[usb] label` | `MULTIBOOT` | data partition label; the USB template finds its media by this label |
 | `[sources] mount` | empty | read-only ISO repository, for example an NFS mount |

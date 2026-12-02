@@ -248,6 +248,42 @@ def _walk_nodes(node):  # noqa: ANN001, ANN202
         yield from _walk_nodes(child)
 
 
+def test_nested_levels_never_boot_on_their_own_by_default(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """An interactive server must not walk itself into an install.
+
+    Every level other than the top carries `set timeout=-1`, so a machine left at
+    a submenu waits instead of booting the first entry.
+    """
+    rendered = render_network_config(pxe_model(ingest(workspace, debian_iso, rules, registry, ("pxe",)), registry, rules), GrubOptions(), "uefi")
+    for path, text in levels(rendered).items():
+        if path == "grub.cfg":
+            continue
+        assert "set timeout=-1" in text, path
+        assert "set default=0" not in text, path
+
+
+def test_auto_boot_times_out_every_level_on_its_first_entry(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """With auto_boot on, a serial-only or headless machine reaches a profile.
+
+    GRUB cannot be driven when the console is redirected to serial, so the chain
+    has to select for itself: every level takes entry 0 after the timeout.
+    """
+    rendered = render_network_config(
+        pxe_model(ingest(workspace, debian_iso, rules, registry, ("pxe",)), registry, rules),
+        GrubOptions(auto_boot=True, timeout=7, boot_path=("Production", "Debian", "Debian 13.3.0")),
+        "uefi",
+    )
+    files = levels(rendered)
+    assert 'set default="Production"' in files["grub.cfg"]
+    nested = {path: text for path, text in files.items() if path != "grub.cfg"}
+    assert nested
+    for path, text in nested.items():
+        assert "set timeout=7" in text, path
+        assert "timeout=-1" not in text, path
+    assert 'set default="Debian"' in files["menu/production.cfg"]
+    assert 'set default="Debian 13.3.0"' in files["menu/production-debian.cfg"]
+
+
 @pytest.mark.skipif(shutil.which("grub-script-check") is None, reason="grub-script-check not installed")
 def test_generated_levels_parse_with_grub_script_check(
     workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry, tmp_path: Path
