@@ -82,6 +82,43 @@ Verify with `zbx-hwmon.py --test` (human-readable dump) and
 `sudo -u zabbix /usr/local/bin/zbx-hwmon.py discovery` — the second is what the agent
 actually runs, and it is the only one that proves the sudoers entry works.
 
+## Node types: the same OS, not the same hardware
+
+Every node runs Proxmox, but they are not the same class of machine, and one dashboard that
+assumes a server silently shows empty panels on a desktop. The templates are therefore split
+by hardware class:
+
+```
+Proxmox host extras (passive)          items only (network, disks, filesystems, sensors,
+                                       drive discovery). No dashboard.
+Proxmox node type PowerEdge (passive)  links the baseline, adds 'PowerEdge host':
+                                       core | MegaRaid temps | ambient | FAN SPEEDS
+Proxmox node type Desktop (passive)    links the baseline, adds 'Desktop host':
+                                       core | MegaRaid temps | ambient | board temps
+Proxmox drive health (passive)         'SMART': health | power-on hours
+```
+
+A host links one type template plus the drive-health template. The type template pulls in the
+baseline by template linkage, so items are defined once and never duplicated.
+
+The measured difference that drives the split:
+
+| node | model | BMC | fan tachometers | board sensors |
+|---|---|---|---|---|
+| tc1 | Dell PowerEdge R510 | yes (`/dev/ipmi0`) | 5 (via BMC) | none |
+| tc4 | Dell OptiPlex 3060 | no | none | acpitz, pch_cannonlake |
+| tc6 | whitebox ("Default string") | no | none | acpitz, pch_skylake, temp2/3 |
+| tc7 | Dell OptiPlex 3060 | no | none | acpitz, pch_cannonlake |
+
+Fan speed is only obtainable on a machine with a BMC: `ipmi_si` finds no system interface on
+the desktops, lm-sensors exposes no fan features there, and `dell_smm_hwmon` loads but binds
+to nothing on an OptiPlex (its DMI is outside the driver's whitelist). No template can
+conjure that data, which is why the fan row exists only on the PowerEdge type.
+
+The stock templates are not usable as-is: the DELL PowerEdge templates on the server are
+R660/R720/R740/R750/R820/R840 with none for an R510, and 'Dell iDRAC by SNMP' expects
+IPMI-over-LAN credentials this estate does not use.
+
 ## Drive alerting
 
 Metrics alone are not monitoring: the drive template carries seven trigger prototypes per
