@@ -354,13 +354,13 @@ def test_installer_entries_mirror_to_serial_when_enabled(workspace: Workspace, d
     assert "console=ttyS0" not in disabled.combined_text()
 
 
-def test_serial_mirror_keeps_the_graphical_console_primary(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
-    """tty0 must be named last so /dev/console stays on the machine's own screen.
+def test_serial_mirror_names_the_serial_console_first(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
+    """With a serial console present, ttyS0 is named before tty0.
 
-    The kernel gives /dev/console to the last console named on the command line, and
-    the installer writes its dialogs there. Listing tty0 first sends every dialog to
-    the serial port and leaves the screen frozen on the final kernel line, which
-    operators report as a hang after the boot menu.
+    Measured on a real installer: once ttyS0 appears on the command line, d-i writes its
+    dialogs there whatever the order, and the graphical console freezes on the last
+    kernel line. Serial is therefore a debugging setting; this test only pins the order
+    the renderer emits so the output stays stable and reviewable.
     """
     record = ingest(workspace, debian_iso, rules, registry, ("pxe",))
     rendered = render_network_config(pxe_model(record, registry, rules), GrubOptions(serial_console=True), "uefi")
@@ -368,7 +368,7 @@ def test_serial_mirror_keeps_the_graphical_console_primary(workspace: Workspace,
     serial = text.find("console=ttyS0,115200n8")
     graphical = text.find("console=tty0")
     assert serial != -1 and graphical != -1
-    assert serial < graphical, "tty0 must come after ttyS0 on the command line"
+    assert serial < graphical, "ttyS0 is named before tty0"
 
 
 def test_serial_only_console_drops_tty0(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:

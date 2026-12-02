@@ -58,9 +58,12 @@ http_prefix = ""
 host = ""
 port = 514
 
-# Serial console for installer debugging. When enabled, Debian installer entries
-# also run on ttyS0 so the installer can be followed from the hypervisor's
-# serial socket while the graphical console stays available.
+# Serial console for installer debugging. Off by default, and it should stay off on
+# anything an operator watches: measured on a real installer, once ttyS0 is on the
+# command line d-i writes its dialogs there and the machine's own screen freezes on the
+# last kernel line, which reads exactly like a hang after the boot menu. Turn it on to
+# follow an install from the hypervisor's serial socket, or set graphical = false to make
+# ttyS0 the only console for a headless session.
 [console]
 serial = false
 baud = 115200
