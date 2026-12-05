@@ -28,7 +28,7 @@ def test_health_reports_clean_configuration(repo_root: Path, tmp_path: Path) -> 
 
 def test_settings_come_from_configuration(repo_root: Path, tmp_path: Path) -> None:
     settings = load_pxe_settings(repo_root)
-    assert settings.http_base == "192.168.2.104:8080"
+    assert settings.http_base == "192.168.2.104"
     assert settings.mount_root == "/mnt/ugrub"
     assert settings.theme == "Stylish"
 
@@ -125,7 +125,7 @@ def test_pxe_config_and_bootloader_inventory(repo_root: Path, tmp_path: Path, de
     service = PxeService(app)
     config = service.config()
     assert config.media_count == 1
-    assert config.http_base == "192.168.2.104:8080"
+    assert config.http_base == "192.168.2.104"
     assert config.dnsmasq_present is True
     entries = {entry.name: entry for entry in service.bootloaders()}
     assert "grubnetx64.efi" in entries

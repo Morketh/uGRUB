@@ -47,18 +47,24 @@ Older manifests without `iso_mode`/`source_iso` load unchanged and default to
 
 ```toml
 [http]
-base = "192.168.2.104:8080"
+base = ""                # empty: use this host's own address
 
 [sources]
 mount = "/mnt/nas/iso"   # where the originals live, read-only
 http_prefix = "/iso"     # path the HTTP container serves that mount on
 ```
 
-Leave both empty when the installer fetches from a mirror (the normal Debian
-netinst case). With both set, live media entries point at the original ISO:
+`base` is resolved from `[network] interface` (falling back to the interface
+carrying the default route) when it is left empty, so the menus can never
+advertise an address the server does not hold. Set it only to publish a
+different address, such as a reverse proxy.
+
+Leave both `[sources]` keys empty when the installer fetches from a mirror (the
+normal Debian netinst case). With both set, live media entries point at the
+original ISO:
 
 ```
-linux  (http,192.168.2.104:8080)/media/pxe/.../payload/vmlinuz        boot=live fetch=http://192.168.2.104:8080/iso/kali-linux-2025.2.iso
+linux  (http,192.168.2.210)/media/pxe/.../payload/vmlinuz        boot=live fetch=http://192.168.2.210/iso/kali-linux-2025.2.iso
 ```
 
 The HTTP container must mount the repository read-only as well, for example

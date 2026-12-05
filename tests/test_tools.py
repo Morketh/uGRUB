@@ -64,7 +64,7 @@ def render(
     manifest.add(record)
     model = build_menu_model(list(manifest.records.values()), registry, rules, target, tools=tools)
     if target == "pxe":
-        return render_network_config(model, GrubOptions(), firmware).combined_text()
+        return render_network_config(model, GrubOptions(http_base="192.168.2.104"), firmware).combined_text()
     return render_removable_config(model, GrubOptions(), firmware).combined_text()
 
 
@@ -77,12 +77,12 @@ def test_pxe_menu_offers_each_image_only_on_the_firmware_it_boots(
     bios = render(workspace, debian_iso, rules, registry, target="pxe", firmware="bios", tools=tools)
 
     assert f'menuentry "{UEFI_LABEL}"' in uefi
-    assert "chainloader (http,192.168.2.104:8080)/media/pxe/diagnostics/utility/memtest86/BOOTX64.efi" in uefi
+    assert "chainloader (http,192.168.2.104)/media/pxe/diagnostics/utility/memtest86/BOOTX64.efi" in uefi
     assert "linux16" not in uefi
     assert BIOS_LABEL not in uefi
 
     assert f'menuentry "{BIOS_LABEL}"' in bios
-    assert "linux16 (http,192.168.2.104:8080)/media/pxe/diagnostics/utility/memtest86/memtest" in bios
+    assert "linux16 (http,192.168.2.104)/media/pxe/diagnostics/utility/memtest86/memtest" in bios
     assert "chainloader" not in bios
     assert UEFI_LABEL not in bios
 

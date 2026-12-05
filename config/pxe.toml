@@ -5,7 +5,15 @@
 # artifacts point at; they do not activate any service.
 
 [http]
-base = "192.168.2.104:8080"
+# HTTP origin the menus and preseed URLs point at, written host[:port]. Leave
+# this empty to use the address this host actually holds: the deployment
+# resolves it from [network] interface, falling back to the interface carrying
+# the default route. Set it only to publish a different address, such as a
+# reverse proxy in front of the server.
+base = ""
+# Port that origin is published on. Used only while `base` is empty; port 80
+# is left out of the resolved origin.
+port = 80
 media_prefix = "/media"
 preseed_prefix = "/preseed"
 # Paths inside the HTTP container. The deployment mounts the content store and
@@ -17,7 +25,9 @@ iso_root = "/srv/iso"
 themes_root = "/srv/themes"
 
 [tftp]
-server = "192.168.2.104"
+# Address advertised to PXE clients as the TFTP server. Empty means this host,
+# resolved the same way as [http] base.
+server = ""
 # Bootfile at the TFTP root. Use shimx64.efi (with the signed grubx64.efi next
 # to it) when the firmware enforces Secure Boot; grubnetx64.efi is the
 # standalone loader for firmware without signature enforcement.

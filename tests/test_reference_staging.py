@@ -232,9 +232,9 @@ def test_pxe_menu_fetches_the_original_iso_when_served(tmp_path: Path, kali_iso:
     rules = ClassificationRules.load(repo_root / "config")
     registry = ProfileRegistry.load(repo_root)
     model = build_menu_model([record], registry, rules, "pxe")
-    options = GrubOptions(iso_base_url="http://192.168.2.104:8080/iso", iso_mount=str(kali_iso.parent))
+    options = GrubOptions(iso_base_url="http://192.168.2.104/iso", iso_mount=str(kali_iso.parent))
     text = render_network_config(model, options, "uefi").combined_text()
-    assert f"fetch=http://192.168.2.104:8080/iso/{kali_iso.name}" in text
+    assert f"fetch=http://192.168.2.104/iso/{kali_iso.name}" in text
 
 
 def test_pxe_menu_omits_fetch_without_a_served_repository(tmp_path: Path, kali_iso: Path) -> None:
@@ -315,7 +315,7 @@ def test_debian_pxe_boot_fetches_the_served_iso_when_available(repo_root: Path, 
     app = ProvisioningApplication(repo_root, tmp_path / "state")
     from provisioning.api.application import PxeSettings
 
-    served = PxeSettings(sources_mount=str(debian_iso.parent), sources_http_prefix="/iso")
+    served = PxeSettings(http_base="192.168.2.104", sources_mount=str(debian_iso.parent), sources_http_prefix="/iso")
     original = type(app).settings
     type(app).settings = property(lambda self: served)
     try:
@@ -327,7 +327,7 @@ def test_debian_pxe_boot_fetches_the_served_iso_when_available(repo_root: Path, 
     debian_lines = [line for line in text.splitlines() if "linux (http" in line and "/payload/vmlinuz" in line]
     assert debian_lines
     for line in debian_lines:
-        assert f"fetch=http://192.168.2.104:8080/iso/{debian_iso.name}" in line
+        assert f"fetch=http://192.168.2.104/iso/{debian_iso.name}" in line
         assert "iso-scan" not in line
     preseed = service.profiles.preview("trinitycore-bnet").preseed
     # The mirror is pinned by the shared sources fragment (archive snapshot), so
@@ -342,11 +342,11 @@ def test_ubuntu_casper_live_entry_can_fetch_the_iso(repo_root: Path, tmp_path: P
     from provisioning.api.application import PxeSettings
 
     app = ProvisioningApplication(repo_root, tmp_path / "state")
-    served = PxeSettings(sources_mount=str(ubuntu_iso.parent), sources_http_prefix="/iso")
+    served = PxeSettings(http_base="192.168.2.104", sources_mount=str(ubuntu_iso.parent), sources_http_prefix="/iso")
     monkeypatch.setattr(type(app), "settings", property(lambda self: served))
     MediaService(app).add(ubuntu_iso, ("pxe",))
     text = MenuService(app).preview("pxe", "uefi", grub_options(app))
-    assert f"fetch=http://192.168.2.104:8080/iso/{ubuntu_iso.name}" in text
+    assert f"fetch=http://192.168.2.104/iso/{ubuntu_iso.name}" in text
 
 
 def test_live_media_refused_when_neither_served_nor_extracted(repo_root: Path, tmp_path: Path, ubuntu_iso: Path) -> None:

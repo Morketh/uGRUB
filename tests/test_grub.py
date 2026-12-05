@@ -68,8 +68,8 @@ def test_pxe_render_has_http_and_no_uuid(workspace: Workspace, debian_iso: Path,
 
 def test_pxe_preseed_url_is_a_real_url(workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry) -> None:
     record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
-    text = render_network_config(pxe_model(record, registry, rules), GrubOptions(), "bios").combined_text()
-    assert "preseed/url=http://192.168.2.104:8080/preseed/trinitycore-bnet.cfg" in text
+    text = render_network_config(pxe_model(record, registry, rules), GrubOptions(http_base="192.168.2.104"), "bios").combined_text()
+    assert "preseed/url=http://192.168.2.104/preseed/trinitycore-bnet.cfg" in text
     assert "(http," not in text.split("preseed/url=")[1].split("\n")[0]
 
 

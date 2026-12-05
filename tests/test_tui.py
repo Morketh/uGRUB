@@ -173,7 +173,7 @@ def test_pxe_workspace_reports_artifacts_and_services(repo_root: Path, tmp_path:
             return overview, bootloaders, services
 
     overview, bootloaders, services = run_async(case())
-    assert "192.168.2.104:8080" in overview
+    assert "192.168.2.104" in overview
     assert bootloaders == 5
     assert services == 3
 

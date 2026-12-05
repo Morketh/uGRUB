@@ -482,7 +482,8 @@ silent fallback.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `[http] base` | `192.168.2.104:8080` | HTTP origin (host:port, no scheme) the PXE menus and preseed URLs point at |
+| `[http] base` | empty (this host) | HTTP origin (host[:port], no scheme) the PXE menus and preseed URLs point at; empty resolves the address this host holds |
+| `[http] port` | `80` | Port that origin is published on; used only while `base` is empty |
 | `[http] media_prefix` | `/media` | HTTP path the staged media is served under |
 | `[http] preseed_prefix` | `/preseed` | HTTP path composed preseed files are served under |
 | `[http] root` | `/srv/ugrub` | container path the content store is mounted at |

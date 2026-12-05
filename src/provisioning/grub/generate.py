@@ -48,7 +48,7 @@ class GrubOptions:
         timeout: Menu timeout in seconds.
         uuid: Filesystem UUID used by removable media output.
         label: Filesystem label used by removable media output when no UUID is given.
-        http_base: HTTP origin serving media and preseed, for example ``192.168.2.104:8080``.
+        http_base: HTTP origin serving media and preseed, for example ``192.168.2.210``.
         tftp_server: TFTP server address advertised to PXE clients.
         media_prefix: Path prefix of staged media inside the served HTTP root.
         preseed_prefix: Path prefix of generated preseed files.
@@ -79,8 +79,8 @@ class GrubOptions:
     timeout: int = 10
     uuid: str = ""
     label: str = "MULTIBOOT"
-    http_base: str = "192.168.2.104:8080"
-    tftp_server: str = "192.168.2.104"
+    http_base: str = ""
+    tftp_server: str = ""
     media_prefix: str = "/media"
     preseed_prefix: str = "/preseed"
     iso_base_url: str = ""

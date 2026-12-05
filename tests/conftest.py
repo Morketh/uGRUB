@@ -18,6 +18,18 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
 
+@pytest.fixture(autouse=True)
+def fixed_host_address(monkeypatch: pytest.MonkeyPatch) -> str:
+    """Pin the address a deployment resolves from this machine.
+
+    Menu URLs are derived from the host's own interface now, so the lookup is
+    replaced with a constant: tests assert exact URLs instead of depending on
+    whatever address the machine running them happens to have.
+    """
+    monkeypatch.setattr("provisioning.api.application.host_ipv4", lambda interface="": "192.168.2.104")
+    return "192.168.2.104"
+
+
 @pytest.fixture(scope="session", autouse=True)
 def preseed_secrets(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """Provide out-of-band preseed secrets for the whole session.

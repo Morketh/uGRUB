@@ -15,11 +15,9 @@ from provisioning.api.models import DashboardView
 from provisioning.errors import ProvisioningError, ValidationError
 from provisioning.media.detect import ClassificationRules
 from provisioning.media.manifest import MediaManifest
+from provisioning.netif import host_ipv4
 from provisioning.profiles.load import ProfileRegistry
 from provisioning.workspace import Workspace
-
-DEFAULT_HTTP_BASE = "192.168.2.104:8080"
-DEFAULT_TFTP_SERVER = "192.168.2.104"
 
 
 @dataclass(frozen=True)
@@ -27,8 +25,10 @@ class PxeSettings:
     """PXE endpoint and network settings loaded from ``config/pxe.toml``.
 
     Attributes:
-        http_base: HTTP origin used by menus and preseed URLs.
-        tftp_server: TFTP server address advertised to clients.
+        http_base: HTTP origin used by menus and preseed URLs; empty when the
+            configuration leaves it to this host's own address.
+        tftp_server: TFTP server address advertised to clients; empty when the
+            configuration leaves it to this host's own address.
         interface: Server interface on the provisioning segment.
         network: Proxy-DHCP network address.
         netmask: Network mask.
@@ -54,8 +54,8 @@ class PxeSettings:
         serial_baud: Baud rate used for that console.
     """
 
-    http_base: str = DEFAULT_HTTP_BASE
-    tftp_server: str = DEFAULT_TFTP_SERVER
+    http_base: str = ""
+    tftp_server: str = ""
     interface: str = "vmbr0"
     network: str = "192.168.2.0"
     netmask: str = "255.255.255.0"
@@ -81,6 +81,38 @@ class PxeSettings:
     serial_baud: int = 115200
 
 
+def _endpoints(http: dict, tftp: dict, interface: str) -> tuple[str, str]:
+    """Return the HTTP origin and TFTP address, resolving either when unset.
+
+    An empty key means "this host": the configuration deliberately carries no
+    address, and the deployment fills it from the address the machine actually
+    holds. That keeps a menu from advertising a host that has moved, which is
+    how the PXE tree ended up pointing at a decommissioned node.
+
+    Args:
+        http: Parsed ``[http]`` table.
+        tftp: Parsed ``[tftp]`` table.
+        interface: Server interface on the provisioning segment.
+
+    Returns:
+        ``(http_base, tftp_server)`` ready for the renderer.
+
+    Raises:
+        ValidationError: When an unset endpoint cannot be resolved.
+    """
+    base = str(http.get("base", "")).strip()
+    server = str(tftp.get("server", "")).strip()
+    if base and server:
+        return base, server
+    address = host_ipv4(interface)
+    if not base:
+        port = int(http.get("port", 80) or 80)
+        base = address if port == 80 else f"{address}:{port}"
+    if not server:
+        server = address
+    return base, server
+
+
 def load_pxe_settings(repository: Path) -> PxeSettings:
     """Load PXE settings, falling back to defaults when the file is absent.
 
@@ -96,7 +128,8 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
     """
     path = repository / "config" / "pxe.toml"
     if not path.is_file():
-        return PxeSettings()
+        address = host_ipv4()
+        return PxeSettings(http_base=address, tftp_server=address)
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
@@ -108,10 +141,12 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
     menu = data.get("menu", {})
     usb = data.get("usb", {})
     try:
+        interface = str(network.get("interface", "vmbr0"))
+        http_base, tftp_server = _endpoints(http, tftp, interface)
         return PxeSettings(
-            http_base=str(http.get("base", DEFAULT_HTTP_BASE)),
-            tftp_server=str(tftp.get("server", DEFAULT_TFTP_SERVER)),
-            interface=str(network.get("interface", "vmbr0")),
+            http_base=http_base,
+            tftp_server=tftp_server,
+            interface=interface,
             network=str(network.get("network", "192.168.2.0")),
             netmask=str(network.get("netmask", "255.255.255.0")),
             theme=str(menu.get("theme", "Stylish")),
