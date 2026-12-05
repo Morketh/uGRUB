@@ -64,7 +64,7 @@ def render(
     manifest.add(record)
     model = build_menu_model(list(manifest.records.values()), registry, rules, target, tools=tools)
     if target == "pxe":
-        return render_network_config(model, GrubOptions(http_base="192.168.2.104"), firmware).combined_text()
+        return render_network_config(model, GrubOptions(http_base="192.168.2.104", tftp_server="192.168.2.104"), firmware).combined_text()
     return render_removable_config(model, GrubOptions(), firmware).combined_text()
 
 
@@ -82,7 +82,10 @@ def test_pxe_menu_offers_each_image_only_on_the_firmware_it_boots(
     assert BIOS_LABEL not in uefi
 
     assert f'menuentry "{BIOS_LABEL}"' in bios
+    assert "insmod (tftp,192.168.2.104)/grub/i386-pc/linux16.mod" in bios
+    assert bios.index("insmod (tftp,") < bios.index("linux16 (http,")
     assert "linux16 (http,192.168.2.104)/media/pxe/diagnostics/utility/memtest86/memtest" in bios
+    assert "insmod (tftp," not in uefi
     assert "chainloader" not in bios
     assert UEFI_LABEL not in bios
 

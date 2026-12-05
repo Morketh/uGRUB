@@ -24,6 +24,9 @@ TEMPLATE_DIR = Path(__file__).parent / "templates"
 MENU_DIR = "menu"
 NAV_BACK = "Back"
 NAV_MAIN = "Main Menu"
+# GRUB modules the deployment publishes in the TFTP root next to core.0.
+# ``linux16`` is not a builtin, so a BIOS diagnostic entry has to load it.
+BIOS_MODULE_DIR = "grub/i386-pc"
 THEME_FONTS = (
     "dejavu_32.pf2",
     "dejavu_sans_12.pf2",
@@ -539,11 +542,17 @@ def _pxe_entry(entry: MenuEntry, distro: DistroNode, options: GrubOptions, prese
         # Tool images live in the same media tree as installer payloads, so the
         # target segment is part of their served path.
         image = f"{http_root}{options.media_prefix}/pxe/{entry.path}"
-        return [
-            f'menuentry "{entry.label}" --class {_class(distro.label)} {{',
-            f"  {entry.loader} {image}",
-            "}",
-        ]
+        lines = [f'menuentry "{entry.label}" --class {_class(distro.label)} {{']
+        if entry.loader == "linux16":
+            # `linux16` is a GRUB module, not a builtin, and the HTTP tree does
+            # not publish the i386-pc module set: the deployment installs it in
+            # the TFTP root next to core.0. Loading it from (tftp,...) is the
+            # difference between the entry booting and GRUB answering
+            # "can't find command `linux16'" after fetching nothing at all.
+            lines.append(f"  insmod (tftp,{options.tftp_server})/{BIOS_MODULE_DIR}/linux16.mod")
+        lines.append(f"  {entry.loader} {image}")
+        lines.append("}")
+        return lines
     record = _record_for(distro, entry)
     payload = f"{http_root}{_staged_path(record, 'pxe')}/payload"
     lines = [f'menuentry "{_entry_label(entry, preseed_files)}" --class {_class(distro.label)} {{']
