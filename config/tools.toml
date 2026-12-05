@@ -7,21 +7,26 @@
 #
 # `firmware` keeps an image out of a menu it cannot boot on: a UEFI application
 # will not run on BIOS and a 32-bit BIOS image will not run on UEFI.
+#
+# Payload and loader must match. MemTest86+ ships `memtest64.bin` as a real
+# Linux-16 boot image (bzImage, HdrS at 0x202) and `memtest64.efi` as its UEFI
+# application. The PassMark `memtest` file is a raw boot sector, so `linux16`
+# never loads it and the entry silently returns to the menu.
 
-[tools.memtest86]
-label = "MemTest86"
+[tools.memtest86plus]
+label = "MemTest86+"
 category = "diagnostics"
 family = "utility"
-path = "diagnostics/utility/memtest86"
+path = "diagnostics/utility/memtest86plus"
 
-[tools.memtest86.entries.uefi]
-label = "MemTest86 11.7 (UEFI)"
+[tools.memtest86plus.entries.uefi]
+label = "MemTest86+ 7.20 (UEFI)"
 loader = "chainloader"
-file = "BOOTX64.efi"
+file = "memtest64.efi"
 firmware = "uefi"
 
-[tools.memtest86.entries.bios]
-label = "MemTest86 4.3.7 (Legacy BIOS)"
+[tools.memtest86plus.entries.bios]
+label = "MemTest86+ 7.20 (Legacy BIOS)"
 loader = "linux16"
-file = "memtest"
+file = "memtest64.bin"
 firmware = "bios"

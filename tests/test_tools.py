@@ -125,10 +125,10 @@ def test_tools_config_refuses_an_unknown_loader(tmp_path: Path) -> None:
 def test_shipped_tools_config_declares_memtest_for_both_firmwares() -> None:
     """The repository configuration ships one image per firmware."""
     tools = load_tools(Path(__file__).resolve().parents[1] / "config")
-    assert [node.label for node in tools] == ["MemTest86"]
+    assert [node.label for node in tools] == ["MemTest86+"]
     entries = {entry.firmware: entry for entry in tools[0].entries}
     assert set(entries) == {"uefi", "bios"}
     assert entries["uefi"].loader == "chainloader"
-    assert entries["uefi"].path.endswith("BOOTX64.efi")
+    assert entries["uefi"].path.endswith("memtest64.efi")
     assert entries["bios"].loader == "linux16"
-    assert entries["bios"].path.endswith("/memtest")
+    assert entries["bios"].path.endswith("memtest64.bin")
