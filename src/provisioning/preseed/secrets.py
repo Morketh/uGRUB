@@ -112,7 +112,16 @@ def accounts_snippet(users: Mapping[str, str], primary: str = "") -> str:
             parts.append(f"in-target sh -c 'id -u {name} >/dev/null 2>&1 || useradd -m -s /bin/bash {name}'")
         parts.append(f"in-target usermod -aG sudo {name}")
         if name != primary:
-            parts.append(f"echo '{name}:{password_hash}' | in-target chpasswd -e")
+            # Do not pipe into in-target. It exports DEBCONF_READFD=0, so any
+            # db_get executed by chroot_setup reads the hydrated password off
+            # stdin as if it were the debconf reply, and confmodule dies on
+            # `return "$_db_status"` with "Illegal number: <hash>". That
+            # non-zero status is what made finish-install report itself
+            # "left unconfigured" and loop instead of rebooting. Writing the
+            # hash into the target keeps the pipe inside the target's own
+            # shell, where nothing is speaking the debconf protocol.
+            parts.append(f"echo '{name}:{password_hash}' > /target/tmp/{name}.pwhash")
+            parts.append(f"in-target sh -c 'chpasswd -e < /tmp/{name}.pwhash && rm -f /tmp/{name}.pwhash'")
     return " ; ".join(parts)
 
 

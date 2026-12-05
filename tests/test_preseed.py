@@ -304,7 +304,11 @@ def test_accounts_snippet_creates_extra_users_in_sudo(tmp_path: Path) -> None:
     assert "id -u ops >/dev/null 2>&1 || useradd -m -s /bin/bash ops" in snippet
     assert "id -u zaine >/dev/null 2>&1 || useradd -m -s /bin/bash zaine" in snippet
     assert snippet.count("usermod -aG sudo") == 2
-    assert "echo 'zaine:$6$salt$hash' | in-target chpasswd -e" in snippet
+    assert "echo 'zaine:$6$salt$hash' > /target/tmp/zaine.pwhash" in snippet
+    assert "in-target sh -c 'chpasswd -e < /tmp/zaine.pwhash && rm -f /tmp/zaine.pwhash'" in snippet
+    # A pipe into in-target corrupts its debconf channel; the hash must not be
+    # on stdin of an in-target invocation.
+    assert "| in-target" not in snippet
 
 
 def test_account_creation_is_idempotent() -> None:
