@@ -63,6 +63,15 @@ HANDLERS: dict[str, dict[str, Any]] = {
         "initrd_glob": "boot/mfsroot*",
         "pxe": True,
     },
+    "proxmox_installer": {
+        "label": "Proxmox VE installer",
+        "kernel_glob": "boot/linux26",
+        "initrd_glob": "boot/initrd.img",
+        # The initrd only finds its media on a block device or at this path
+        # inside the initrd itself, so a network boot has to carry the ISO.
+        "initrd_iso": "/proxmox.iso",
+        "pxe": True,
+    },
     "windows_setup": {
         "label": "Windows setup",
         "kernel_glob": "sources/boot.wim",
@@ -246,6 +255,8 @@ def classify(
         notes.append("kernel and initrd live inside the El Torito boot image; USB loopback only")
     if pxe and not uefi:
         notes.append("image has no UEFI boot path; PXE deployable for BIOS clients only")
+    if handler == "proxmox_installer" and pxe:
+        notes.append("network boot embeds the whole ISO in the initrd; the client needs about twice the image size in RAM")
 
     version = _detect_version(image, matched)
     arch = _detect_arch(image)
@@ -263,7 +274,7 @@ def classify(
         uefi=uefi,
         usb=usb,
         pxe=pxe,
-        unattended=bool(unattended_profiles) and resolved_family == "debian" and pxe,
+        unattended=bool(unattended_profiles) and resolved_family == "debian" and pxe and handler == "debian_installer",
         edition=edition,
         notes=tuple(notes),
     )
@@ -317,6 +328,8 @@ def _select_handler(image: IsoImage) -> str:
         return "freebsd_installer"
     if image.has("sources/boot.wim"):
         return "windows_setup"
+    if image.has("boot/linux26") and image.has("boot/initrd.img"):
+        return "proxmox_installer"
     if image.eltorito:
         return "eltorito_only"
     return "eltorito_only"

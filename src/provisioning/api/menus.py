@@ -260,6 +260,11 @@ class MenuService:
                     )
             if record.handler == "debian_installer":
                 warnings.append(f"{record.media_id}: boots from kernel and initrd only; installer packages come from the mirror in the preseed")
+            if record.handler == "proxmox_installer":
+                warnings.append(
+                    f"{record.media_id}: the boot initrd carries the whole ISO ({record.iso_size // (1 << 20)} MiB); "
+                    "the client needs about twice that in RAM"
+                )
         return warnings
 
     def view(self, target: str, options: GrubOptions, *, device: str = "") -> DeploymentPlanView:

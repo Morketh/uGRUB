@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -226,6 +228,30 @@ def freebsd_iso(media_dir: Path) -> Path:
             "boot/kernel/kernel": b"kernel",
             "boot/mfsroot.gz": b"mfsroot",
             "efi/boot/bootx64.efi": b"efi",
+        },
+    )
+
+
+def zstd_bytes(content: bytes) -> bytes:
+    """Compress ``content`` with the zstd CLI, skipping when it is unavailable."""
+    if shutil.which("zstd") is None:
+        pytest.skip("the zstd binary is required for Proxmox initrd fixtures")
+    return subprocess.run(["zstd", "-1", "-q", "-c"], input=content, capture_output=True, check=True).stdout
+
+
+@pytest.fixture(scope="session")
+def proxmox_iso(media_dir: Path) -> Path:
+    """Proxmox VE installer layout: kernel and initrd under boot/."""
+    return build_iso(
+        media_dir / "proxmox-ve_9.1-1.iso",
+        "PVE",
+        {
+            "boot/linux26": b"kernel",
+            "boot/initrd.img": zstd_bytes(b"original-initramfs\n"),
+            "boot/grub/grub.cfg": b"menuentry 'Install Proxmox VE' {}\n",
+            "efi/boot/bootx64.efi": b"efi",
+            "proxmox/packages/amd64-microcode.deb": b"deb",
+            ".disk/info": b"RELEASE='9.1'\nISORELEASE='1'\nISONAME='proxmox-ve'\nPRODUCT='pve'\n",
         },
     )
 

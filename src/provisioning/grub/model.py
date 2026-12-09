@@ -19,7 +19,7 @@ UNATTENDED_LABEL = "Unattended Collective Installer"
 
 # Handlers whose kernel and initrd live in the ISO9660 tree and therefore can be
 # loaded either from a loopback ISO or over the network.
-MENU_CAPABLE_HANDLERS = frozenset({"debian_installer", "debian_live", "casper_live", "rhel_installer", "freebsd_installer"})
+MENU_CAPABLE_HANDLERS = frozenset({"debian_installer", "debian_live", "casper_live", "rhel_installer", "freebsd_installer", "proxmox_installer"})
 
 DEFAULT_KERNELS = {
     "debian_installer": ("install.amd/vmlinuz", "install.amd/initrd.gz"),
@@ -27,6 +27,7 @@ DEFAULT_KERNELS = {
     "casper_live": ("casper/vmlinuz", "casper/initrd"),
     "rhel_installer": ("images/pxeboot/vmlinuz", "images/pxeboot/initrd.img"),
     "freebsd_installer": ("boot/kernel/kernel", "boot/mfsroot"),
+    "proxmox_installer": ("boot/linux26", "boot/initrd.img"),
 }
 
 
@@ -339,6 +340,10 @@ def _normal_args(record: MediaRecord, target: str) -> tuple[str, ...]:
         return ("boot=live", "components", "quiet", "splash", "noeject", "{payload:root}")
     if record.handler == "freebsd_installer":
         return ("-D",)
+    if record.handler == "proxmox_installer":
+        # Same command line as the ISO's own menu entry, minus the splash
+        # arguments: a network installer prints to the console it has.
+        return ("ro", "ramdisk_size=16777216", "rw")
     return ()
 
 

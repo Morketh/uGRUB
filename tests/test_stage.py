@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -91,6 +93,30 @@ def test_path_traversal_in_slug_is_rejected(workspace: Workspace, debian_iso: Pa
 def test_missing_source_iso_is_rejected(workspace: Workspace, tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="source ISO not found"):
         stage_media(workspace, request(tmp_path / "absent.iso"))
+
+
+@pytest.mark.slow
+def test_pxe_staging_embeds_the_iso_in_the_initrd(workspace: Workspace, proxmox_iso: Path) -> None:
+    if shutil.which("zstd") is None:
+        pytest.skip("zstd is required to rebuild the initrd")
+    result = stage_media(
+        workspace,
+        request(
+            proxmox_iso,
+            target="pxe",
+            family="proxmox",
+            slug="proxmox-9.1-amd64",
+            payloads={"kernel": "boot/linux26", "initrd": "boot/initrd.img"},
+            reference=True,
+            initrd_iso="/proxmox.iso",
+        ),
+    )
+    initrd = result.staged_dir / "payload" / "initrd.img"
+    unpacked = subprocess.run(["zstd", "-dc", str(initrd)], capture_output=True, check=True).stdout
+    assert b"proxmox.iso\0" in unpacked
+    assert b"CD001" in unpacked
+    assert unpacked.endswith(b"original-initramfs\n")
+    assert (result.staged_dir / "payload" / "linux26").read_bytes() == b"kernel"
 
 
 def test_prune_removes_staged_directory(workspace: Workspace, debian_iso: Path) -> None:

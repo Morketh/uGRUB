@@ -22,6 +22,10 @@ description = "Microsoft Windows install media."
 label = "FreeBSD"
 description = "FreeBSD and BSD systems."
 
+[families.proxmox]
+label = "Proxmox VE"
+description = "Proxmox VE hypervisor installation media."
+
 [families.utility]
 label = "Utility"
 description = "Diagnostics, rescue and recovery tools."
@@ -70,6 +74,13 @@ category = "production"
 label = "PikaOS"
 volume = ["^psc", "^pika"]
 markers = []
+
+[distros.proxmox]
+family = "proxmox"
+category = "production"
+label = "Proxmox VE"
+volume = ["^pve", "^proxmox"]
+markers = ["boot/linux26"]
 
 [distros.rhel]
 family = "rhel"

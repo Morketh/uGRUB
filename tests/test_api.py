@@ -69,6 +69,19 @@ def test_media_add_rejects_unsupported_layout(repo_root: Path, tmp_path: Path, w
         MediaService(app).add(windows_iso, ("usb",))
 
 
+@pytest.mark.slow
+def test_media_add_stages_proxmox_for_network_boot(repo_root: Path, tmp_path: Path, proxmox_iso: Path) -> None:
+    app = application(repo_root, tmp_path)
+    result = MediaService(app).add(proxmox_iso, ("pxe",), name="Proxmox VE 9.1-1")
+    assert result.media_id == "proxmox-9.1-amd64"
+    record = app.manifest.records[result.media_id]
+    assert record.capabilities.pxe is True
+    assert record.capabilities.unattended is False
+    menu = MenuService(app).preview("pxe", "uefi", grub_options(app))
+    assert "payload/initrd.img" in menu
+    assert "preseed/url=" not in menu
+
+
 def test_media_remove_only_targets_requested(repo_root: Path, tmp_path: Path, debian_iso: Path) -> None:
     app = application(repo_root, tmp_path)
     service = MediaService(app)

@@ -16,7 +16,7 @@ from provisioning.workspace import Workspace
 
 TARGETS = ("usb", "pxe")
 # Handlers whose kernel and initrd live outside the El Torito image.
-DEPLOYABLE_HANDLERS = frozenset({"debian_installer", "debian_live", "casper_live", "rhel_installer", "freebsd_installer"})
+DEPLOYABLE_HANDLERS = frozenset({"debian_installer", "debian_live", "casper_live", "rhel_installer", "freebsd_installer", "proxmox_installer"})
 
 
 @dataclass(frozen=True)
@@ -275,7 +275,7 @@ class MediaService:
                 usb=metadata.usb,
                 pxe=metadata.pxe,
                 normal=metadata.usb or metadata.pxe,
-                unattended=bool(profiles) and metadata.family == "debian" and metadata.pxe,
+                unattended=bool(profiles) and metadata.family == "debian" and metadata.pxe and metadata.handler == "debian_installer",
             ),
             profiles=list(profiles),
             targets={},
@@ -289,6 +289,9 @@ class MediaService:
             # PXE keeps the ISO where it lives and stores only the payloads;
             # USB needs the complete image on the removable media.
             reference = target == "pxe"
+            initrd_iso = ""
+            if reference:
+                initrd_iso = str(HANDLERS[metadata.handler].get("initrd_iso", ""))
             result = stage_media(
                 self.workspace,
                 StageRequest(
@@ -301,6 +304,7 @@ class MediaService:
                     dry_run=dry_run,
                     overwrite=overwrite,
                     reference=reference,
+                    initrd_iso=initrd_iso,
                 ),
             )
             record.sha256 = record.sha256 or result.sha256

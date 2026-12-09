@@ -50,6 +50,16 @@ def test_windows_is_not_network_bootable(windows_iso: Path, rules: Classificatio
     assert result.pxe is False
 
 
+def test_proxmox_detection(proxmox_iso: Path, rules: ClassificationRules) -> None:
+    result = classify(inspect_iso(proxmox_iso), rules, unattended_profiles=("server",))
+    assert (result.family, result.distro) == ("proxmox", "proxmox")
+    assert result.version == "9.1"
+    assert result.arch == "amd64"
+    assert result.handler == "proxmox_installer"
+    assert result.pxe is True
+    assert result.unattended is False
+
+
 def test_freebsd_detection(freebsd_iso: Path, rules: ClassificationRules) -> None:
     result = classify(inspect_iso(freebsd_iso), rules)
     assert result.family == "freebsd"
