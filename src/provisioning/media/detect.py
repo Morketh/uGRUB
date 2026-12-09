@@ -70,6 +70,9 @@ HANDLERS: dict[str, dict[str, Any]] = {
         # The initrd only finds its media on a block device or at this path
         # inside the initrd itself, so a network boot has to carry the ISO.
         "initrd_iso": "/proxmox.iso",
+        # The ISO ships the amd64 installer only; its i386 debs are extras,
+        # and a bare file-tree scan would otherwise report i386.
+        "arch": "amd64",
         "pxe": True,
     },
     "windows_setup": {
@@ -260,6 +263,8 @@ def classify(
 
     version = _detect_version(image, matched)
     arch = _detect_arch(image)
+    if handler_spec.get("arch"):
+        arch = str(handler_spec["arch"])
     edition = _detect_edition(image, matched)
 
     return MediaMetadata(
