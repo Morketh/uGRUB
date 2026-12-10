@@ -9,6 +9,38 @@ connection.
 | `onboarding.sh` | application hosts, workstations, tailnet members | active | Zabbix repository (8.x) | `… active <major>` |
 | `proxmox-node-onboarding.sh` | Proxmox VE cluster nodes | **passive** | Debian package (7.x) | passive `<major>` |
 
+## Running it on a new node (the standard path)
+
+The package is published by the PXE HTTP service at `/onboarding/`, so a freshly installed
+node needs no copy of this repository:
+
+```
+curl -fsS http://192.168.2.210/onboarding/proxmox-node-onboarding.sh \
+  | sudo bash -s -- --api-token "$ZBX_TOKEN"
+```
+
+That one command installs and configures the agent (PSK, `Server=192.168.2.210`,
+`TLSAccept=psk`), installs the sensor and drive-health collectors with their drop-in,
+sudoers entry and cron files, primes the drive cache, then registers the host and links its
+templates. Everything is idempotent: re-running changes nothing that is already correct, and
+an existing PSK is kept.
+
+Options worth knowing:
+
+| Flag | Effect |
+|---|---|
+| `--no-register` | install and configure only; prints the manual checklist |
+| `--node-type poweredge\|desktop\|auto\|none` | type template; `auto` reads `/dev/ipmi0` |
+| `--payload-base URL` | where the collector payloads live (default `http://192.168.2.210/onboarding`) |
+| `--no-extras` | agent only, no sensors and no drive health |
+| `--self-test` | throwaway host create/read/delete against the API; touches nothing locally |
+
+`--register-only --psk-file … --node-type …` registers a node from a host that can reach the
+API; the node type must be given because the hardware probe would read the wrong machine.
+
+The files are served out of the PXE content store (`onboarding/` in the deployment plan) and
+`ugrpc provision deploy --target pxe` re-publishes them; see `docs/api.md` for the plan.
+
 ## Why the Proxmox nodes are passive
 
 The nodes have no route to the Zabbix server and we do not want to add one. The PXE host
@@ -56,14 +88,19 @@ have (the same keys the working 7.0 template uses for interfaces):
 | `vfs.dev.discovery` | read/write IOPS and throughput | `vfs.dev.read[{#DEVNAME},operations]`, `vfs.dev.read[{#DEVNAME},sectors]` … |
 | `hwmon.discovery` | every temperature, fan and voltage found | `hwmon.value[{#ID}]` |
 
-Deploy three files plus a dependency set on each node:
+`proxmox-node-onboarding.sh` installs this set on every node; the paths below are what it
+writes, and each one is a file in this directory:
 
 ```
-smartmontools lm-sensors ipmitool nvme-cli            # apt
-/usr/local/bin/zbx-hwmon.py                           # zbx-hwmon.py
-/usr/local/bin/zbx-smartctl                           # wrapper: sudo -n /usr/sbin/smartctl
-/etc/sudoers.d/zabbix-hwmon                           # 0440, zabbix-hwmon.sudoers
-/etc/zabbix/zabbix_agent2.d/hwmon.conf                # zbx-agent-hwmon.conf
+smartmontools lm-sensors ipmitool nvme-cli   # apt
+/usr/local/bin/zbx-hwmon.py                  zbx-hwmon.py            0755
+/usr/local/bin/zbx-smart.py                  zbx-smart.py            0755
+/usr/local/bin/zbx-smartctl                  zbx-smartctl            0755  root wrapper: sudo -n /usr/sbin/smartctl
+/etc/sudoers.d/zabbix-hwmon                  zabbix-hwmon.sudoers    0440  validated with visudo -c
+/etc/zabbix/zabbix_agent2.d/hwmon.conf       zbx-agent-hwmon.conf    0640  root:zabbix
+/etc/cron.d/zbx-hwmon                        zbx-hwmon.cron          0644  sensors, every minute
+/etc/cron.d/zbx-smart                        zbx-smart.cron          0644  drives, every 10 min + @reboot
+/var/lib/zbx-smart/cache.json                (written by the first --refresh)
 ```
 
 `zbx-hwmon.py discovery` merges two sources, because neither covers a server alone:
@@ -74,13 +111,29 @@ sources are empty. Discrete BMC sensors (`0x01`, `State Deasserted`, `disabled`)
 skipped: they are power-good and presence bits, not measurements, and this generation of
 board exposes no numeric voltage rails.
 
-Drive health and temperature come from the stock `SMART by Zabbix agent 2` template, whose
-discovery is passive. It shells out to `smartctl`, which needs root; `Plugins.Smart.Path`
-points at the wrapper so the agent stays unprivileged.
+Drive health and temperature do **not** come from the stock `SMART by Zabbix agent 2`
+template. On this build (7.0.22) the bundled SMART plugin ignores `Plugins.Smart.Path`,
+resolves bare `smartctl` from the agent's own PATH and runs it as the unprivileged `zabbix`
+user, so every `smart.disk.*` item failed with `failed to execute smartctl` while discovery
+still listed the disks. `zbx-smart.py` reads `smartctl -j` itself through sudo and reduces it
+to the metrics that are worth alerting on: health, temperature, power-on hours, reallocated
+and pending sectors, uncorrected media errors, grown defect list.
 
-Verify with `zbx-hwmon.py --test` (human-readable dump) and
-`sudo -u zabbix /usr/local/bin/zbx-hwmon.py discovery` — the second is what the agent
-actually runs, and it is the only one that proves the sudoers entry works.
+Two rules make that safe on a passive host:
+
+- **The agent never collects.** `get`/`discovery` only read the cache; the cron
+  `--refresh` (owner of `/var/lib/zbx-smart/cache.json`) does the sweep, under a `flock` so
+  two runs cannot overlap. Collecting on a cache miss is what starved one node's RAID
+  controller with ~3 300 concurrent `smartctl` processes and reported "SMART data not
+  received" for every drive at once. On a cold cache `discovery` falls back to the cheap
+  `smartctl --scan`, so the discovered items are not lost.
+- **The cache lives in `/var/lib`, not `/run`.** A reboot empties tmpfs, and an empty cache
+  at boot is exactly the case that used to start that stampede; the cron file also runs
+  `--refresh` once, 120 s after boot.
+
+Verify with `zbx-hwmon.py --test`, `zbx-smart.py --test` (human-readable dumps) and
+`sudo -u zabbix /usr/local/bin/zbx-hwmon.py discovery` — the last is what the agent actually
+runs, and it is the only one that proves the sudoers entry works.
 
 ## Node types: the same OS, not the same hardware
 

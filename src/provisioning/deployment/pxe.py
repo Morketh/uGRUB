@@ -17,6 +17,23 @@ from provisioning.grub.generate import GrubOptions, render_network_config
 from provisioning.grub.model import MenuModel
 from provisioning.preseed.compose import PreseedDocument
 
+# Host onboarding package: the agent-side script and the collector payloads it installs.
+# Published through the HTTP service so a freshly installed node can fetch and run it with
+# one command; the script falls back to these same files when run from a checkout.
+ONBOARDING_DIR = Path(__file__).resolve().parents[3] / "deploy" / "nfs" / "provisioning" / "onboarding"
+ONBOARDING_FILES = (
+    "proxmox-node-onboarding.sh",
+    "onboarding.sh",
+    "zbx-hwmon.py",
+    "zbx-smart.py",
+    "zbx-smartctl",
+    "zbx-agent-hwmon.conf",
+    "zbx-hwmon.cron",
+    "zbx-smart.cron",
+    "zabbix-hwmon.sudoers",
+    "README.md",
+)
+
 DNSMASQ_TEMPLATE = Template(
     "".join(
         [
@@ -244,6 +261,18 @@ class PxeBackend(DeploymentTarget):
             )
         )
 
+        # Fetched-and-run by an already-installed node: the script plus the payloads it
+        # installs, served at /onboarding/.
+        for name in ONBOARDING_FILES:
+            plan.artifacts.append(
+                Artifact(
+                    relative_path=f"onboarding/{name}",
+                    source=ONBOARDING_DIR / name,
+                    mode=0o755 if name.endswith((".sh", ".py")) else 0o644,
+                    description=f"host onboarding: {name}",
+                )
+            )
+
         if http_root is not None:
             plan.problems.extend(_check_http_root(http_root, model))
         plan.host_actions = [
@@ -302,6 +331,12 @@ def _nginx_config(paths: HttpPaths) -> str:
         "    # Composed preseed files referenced by unattended menu entries.",
         f"    location {paths.preseed_prefix}/ {{",
         f"        alias {paths.root}/preseed/;",
+        "    }",
+        "",
+        "    # Host onboarding: the agent script and the payloads it installs, fetched and run",
+        "    # on a node that is already up.",
+        "    location /onboarding/ {",
+        f"        alias {paths.root}/onboarding/;",
         "    }",
     ]
     if paths.iso_prefix:

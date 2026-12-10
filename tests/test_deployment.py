@@ -179,6 +179,8 @@ def test_pxe_plan_generates_http_config_for_the_store(workspace: Workspace, debi
     assert "alias /srv/store/media/;" in text
     assert "location /preseed/ {" in text
     assert "alias /srv/store/preseed/;" in text
+    assert "location /onboarding/ {" in text
+    assert "alias /srv/store/onboarding/;" in text
     assert "location /iso/ {" in text
     assert "alias /srv/iso/;" in text
     assert "location /grub/uefi/ {" in text
@@ -189,6 +191,30 @@ def test_pxe_plan_generates_http_config_for_the_store(workspace: Workspace, debi
     assert "alias /srv/themes/;" in text
     assert "location = /healthz {" in text
     assert "return 404;" in text
+
+
+def test_pxe_plan_ships_the_host_onboarding_package(
+    workspace: Workspace, debian_iso: Path, rules: ClassificationRules, registry: ProfileRegistry
+) -> None:
+    record = ingest(workspace, debian_iso, rules, registry, ("usb", "pxe"))
+    plan = PxeBackend().plan(model_for(record, registry, rules, "pxe"), GrubOptions(), preseed_documents=preseed_documents(registry))
+    assert not plan.problems
+    onboarding = {a.relative_path: a for a in plan.artifacts if a.relative_path.startswith("onboarding/")}
+    # the runner, the collectors, the agent drop-in, the cron pair and the sudoers entry
+    for name in (
+        "onboarding/proxmox-node-onboarding.sh",
+        "onboarding/zbx-hwmon.py",
+        "onboarding/zbx-smart.py",
+        "onboarding/zbx-smartctl",
+        "onboarding/zbx-agent-hwmon.conf",
+        "onboarding/zbx-hwmon.cron",
+        "onboarding/zbx-smart.cron",
+        "onboarding/zabbix-hwmon.sudoers",
+    ):
+        assert name in onboarding, name
+        assert onboarding[name].source is not None
+    assert onboarding["onboarding/proxmox-node-onboarding.sh"].mode == 0o755
+    assert onboarding["onboarding/zbx-agent-hwmon.conf"].mode == 0o644
 
 
 def test_http_config_omits_the_iso_location_without_a_source_repository(
