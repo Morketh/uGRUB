@@ -23,6 +23,7 @@ Locations served:
 | `/grub/uefi/` | `<root>/generated/pxe/uefi/` | UEFI menu the chainload config hands over to, plus its nested level files |
 | `/grub/bios/` | `<root>/generated/pxe/bios/` | BIOS menu, same purpose |
 | `/grub/themes/` | `<themes_root>/` | repository GRUB themes, fonts and icons |
+| `/onboarding/` | `<root>/onboarding/` | host monitoring package, fetched and run on a node ([docs/pxe_onboarding.md](../docs/pxe_onboarding.md)) |
 | `/healthz` | - | `200 ok`, used by the container healthcheck |
 
 ## Content store
@@ -45,6 +46,7 @@ $UGRUB_STORE/
 ├── generated/pxe/grub/grub.cfg                 TFTP-side chainload config
 ├── generated/pxe/dnsmasq.conf                  proxy DHCP configuration
 ├── generated/pxe/nginx.conf                    HTTP service configuration
+├── onboarding/                                 host monitoring package served at /onboarding/
 └── tftp/                                       bootloader payloads (see manifest)
 ```
 

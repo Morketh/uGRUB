@@ -28,7 +28,8 @@ provisioning/
 ├── generated/             generated GRUB menus and preseed files
 │   ├── usb/{bios,uefi}/
 │   └── pxe/{bios,uefi}/
-├── onboarding/            future SSH onboarding layout (documentation only)
+├── onboarding/            host monitoring package served at /onboarding/ (see
+│                         docs/pxe_onboarding.md)
 └── README.md              this file
 ```
 
@@ -106,7 +107,7 @@ target that stores complete images. See `docs/pxe-staging.md`.
 | `media/` | populated by `add-media`; treat as deployment data |
 | `manifests/` | generated; the authoritative inventory |
 | `profiles/` | manually maintained, version controlled in the repository |
-| `onboarding/` | future manual curation; empty on purpose |
+| `onboarding/` | version controlled here; copied by the PXE deployment plan and served at `/onboarding/` |
 
 ## Payload organisation
 
