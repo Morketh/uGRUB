@@ -23,6 +23,7 @@ whenever it is JSON, and the exit status is ignored.
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -30,8 +31,10 @@ import subprocess
 import sys
 import time
 
-CACHE = os.environ.get("ZBX_SMART_CACHE", "/run/zbx-smart.json")
-CACHE_MAX_AGE = 600          # smartctl is slow; a 10 minute staleness window is plenty
+# /run is tmpfs: a reboot empties it, and an empty cache at boot is what started the
+# stampede (see `main`). /var/lib survives the reboot.
+CACHE = os.environ.get("ZBX_SMART_CACHE", "/var/lib/zbx-smart/cache.json")
+CACHE_MAX_AGE = 3600          # serve stale up to an hour; past that report no data, never collect inline
 SCAN = re.compile(r"^(/\S+)\s+-d\s+(\S+)")
 
 # metric -> (description, unit, json extractor)
@@ -72,7 +75,7 @@ METRICS = {
 
 def _run(cmd: list[str]) -> str:
     try:
-        done = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+        done = subprocess.run(cmd, capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout
@@ -139,6 +142,7 @@ def collect() -> dict[str, dict[str, object]]:
 
 
 def write_cache(data: dict[str, dict[str, object]]) -> None:
+    os.makedirs(os.path.dirname(CACHE), exist_ok=True)
     tmp = f"{CACHE}.{os.getpid()}"
     with open(tmp, "w") as fh:
         json.dump(data, fh)
@@ -164,6 +168,12 @@ def main(argv: list[str]) -> int:
     command = argv[1]
 
     if command == "--refresh":
+        lock = os.open("/run/zbx-smart.lock", os.O_CREAT | os.O_RDWR, 0o644)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("another refresh is running, skipping", file=sys.stderr)
+            return 0
         data = collect()
         try:
             write_cache(data)
@@ -173,15 +183,23 @@ def main(argv: list[str]) -> int:
         print(f"cached {len(data)} device(s)", file=sys.stderr)
         return 0
 
+    # A passive item is polled with the server's 3 s timeout: collecting here means every
+    # poll runs a full sweep, dozens run at once, and smartctl starves the controller until
+    # all of them time out and the cache stays empty. Only --refresh collects.
     cached = read_cache()
-    data = cached if cached is not None else collect()
 
     if command == "discovery":
-        entries = []
-        for key in sorted(data):
-            device, devtype = key.rsplit("|", 1)
-            entries.append({"{#DEVICE}": device, "{#TYPE}": devtype,
-                            "{#LABEL}": f"{devtype} ({device})"})
+        if cached:
+            entries = []
+            for key in sorted(cached):
+                device, devtype = key.rsplit("|", 1)
+                entries.append({"{#DEVICE}": device, "{#TYPE}": devtype,
+                                "{#LABEL}": f"{devtype} ({device})"})
+        else:
+            # --scan is cheap; it keeps the discovered items from being lost while the cache
+            # is still cold.
+            entries = [{"{#DEVICE}": d["device"], "{#TYPE}": d["type"],
+                        "{#LABEL}": f"{d['type']} ({d['device']})"} for d in devices()]
         print(json.dumps({"data": entries}))
         return 0
 
@@ -191,13 +209,17 @@ def main(argv: list[str]) -> int:
             print("usage: zbx-smart.py get '<device>:<type>:<metric>'", file=sys.stderr)
             return 2
         device, devtype, metric = argv[2].split(":")
-        values = data.get(f"{device}|{devtype}")
+        values = (cached or {}).get(f"{device}|{devtype}")
         if values is None or metric not in values:
+            # stderr becomes the item's error message; an empty one reads as
+            # "Value of type string is not suitable for value type numeric".
+            print(f"no {metric} for {device} {devtype} (cache {'cold' if cached is None else 'miss'})", file=sys.stderr)
             return 1
         print(f"{values[metric]:g}")
         return 0
 
     if command == "--test":
+        data = cached or collect()
         for key in sorted(data):
             device, devtype = key.rsplit("|", 1)
             parts = ", ".join(f"{m}={data[key][m]:g}" for m in METRICS if m in data[key])

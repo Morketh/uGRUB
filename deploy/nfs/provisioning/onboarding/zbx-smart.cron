@@ -1,0 +1,9 @@
+# Drive-health cache for the Zabbix agent.
+# Passive checks get the server's 3 s timeout, so the sweep runs here and the agent only
+# reads the cache. /var/lib, not /run: a reboot must not empty it. An empty cache plus a
+# collector that runs on cache miss is what starved a node's RAID controller with thousands
+# of concurrent smartctl processes and made every drive report "SMART data not received".
+SHELL=/bin/sh
+# The controller needs a quiet minute after boot before a full sweep is cheap.
+@reboot root sleep 120 && /usr/local/bin/zbx-smart.py --refresh >/dev/null 2>&1
+*/10 * * * * root /usr/local/bin/zbx-smart.py --refresh >/dev/null 2>&1
