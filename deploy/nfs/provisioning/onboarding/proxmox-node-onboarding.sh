@@ -12,6 +12,11 @@
 #   --listenip IP            Agent listen address (default: the node's LAN address)
 #   --hostname NAME          Zabbix host name (default: hostname -s)
 #   --host-group NAME        Zabbix host group (default "Proxmox nodes")
+#   --node-type TYPE         poweredge|desktop|auto|none selects the type template
+#                            (auto: a BMC in /dev/ipmi0 means poweredge, else desktop)
+#   --payload-base URL       Where the sensor/SMART payloads are served
+#                            (default http://192.168.2.210/onboarding)
+#   --no-extras              Skip sensors and drive health (agent only)
 #   --api-url URL            Zabbix frontend API
 #   --api-token TOKEN        API token (env ZBX_API_TOKEN; required unless --no-register)
 #   --psk-identity ID        Override <hostname>-PSK
@@ -44,6 +49,16 @@ PSK_FILE_IN=""
 FORCE_PSK=0
 FORCE_INSTALL=0
 SELF_TEST=0
+PAYLOAD_BASE="${PAYLOAD_BASE:-http://192.168.2.210/onboarding}"
+NODE_TYPE="${NODE_TYPE:-auto}"
+EXTRAS=1
+
+# Prefer the payloads next to this file when it was run from a checkout; the HTTP base is
+# the normal path, because the documented entrypoint pipes the script into bash and $0 is
+# then the shell, with no directory to look in.
+PAYLOAD_DIR=""
+_self_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd) || _self_dir=""
+if [ -n "$_self_dir" ] && [ -f "$_self_dir/zbx-hwmon.py" ]; then PAYLOAD_DIR="$_self_dir"; fi
 
 CONF=/etc/zabbix/zabbix_agent2.conf
 PSK_FILE=/etc/zabbix/agent2.psk
@@ -70,6 +85,10 @@ Usage: sudo bash proxmox-node-onboarding.sh [options]
   --listenip IP        Agent listen address (default: the node's LAN address)
   --hostname NAME      Zabbix host name (default: hostname -s)
   --host-group NAME    Zabbix host group (default "Proxmox nodes")
+  --node-type TYPE     poweredge|desktop|auto|none (auto: BMC in /dev/ipmi0 = poweredge)
+  --payload-base URL   Where the collector payloads are served
+                       (default http://192.168.2.210/onboarding)
+  --no-extras          Agent only: skip sensors and drive health
   --api-url URL        Zabbix frontend API
   --api-token TOKEN    API token (env ZBX_API_TOKEN; required unless --no-register)
   --psk-identity ID    Override <hostname>-PSK
@@ -87,6 +106,9 @@ while [ $# -gt 0 ]; do
     --listenip)      ZBX_LISTENIP="$2"; shift 2 ;;
     --hostname)      HOST_OVERRIDE="$2"; shift 2 ;;
     --host-group)    HOST_GROUP="$2"; shift 2 ;;
+    --node-type)     NODE_TYPE="$2"; shift 2 ;;
+    --payload-base)  PAYLOAD_BASE="${2%/}"; shift 2 ;;
+    --no-extras)     EXTRAS=0; shift ;;
     --api-url)       ZBX_API_URL="$2"; shift 2 ;;
     --api-token)     ZBX_API_TOKEN="$2"; shift 2 ;;
     --psk-identity)  PSK_ID_OVERRIDE="$2"; shift 2 ;;
@@ -127,6 +149,87 @@ ensure_agent() {
   apt-get install -y -qq zabbix-agent2 || die "zabbix-agent2 install failed"
   [ -n "$(agent_version)" ] || die "zabbix-agent2 is still absent after install"
   log "installed zabbix-agent2 $(agent_version)"
+}
+
+# Payloads: the collector scripts, their agent drop-in, sudoers entry and cron files. They
+# live here and are published by the operator at $PAYLOAD_BASE; when this script is run from
+# a checkout the copy next to it wins, so an offline node can be provisioned from a stick.
+payload_get() {
+  local name="$1" dest="$2" mode="$3" owner="${4:-root:root}"
+  if [ -n "$PAYLOAD_DIR" ] && [ -f "$PAYLOAD_DIR/$name" ]; then
+    install -m "$mode" -o "${owner%%:*}" -g "${owner##*:}" "$PAYLOAD_DIR/$name" "$dest"
+    return 0
+  fi
+  local tmp; tmp=$(mktemp)
+  curl -fsS --max-time 30 "$PAYLOAD_BASE/$name" -o "$tmp" || { rm -f "$tmp"; die "cannot fetch $PAYLOAD_BASE/$name"; }
+  install -m "$mode" -o "${owner%%:*}" -g "${owner##*:}" "$tmp" "$dest"
+  rm -f "$tmp"
+}
+
+node_type_template() {
+  local kind="$1"
+  case "$kind" in
+    poweredge) printf '%s' "Proxmox node type PowerEdge (passive)" ;;
+    desktop)   printf '%s' "Proxmox node type Desktop (passive)" ;;
+    *)         printf '' ;;
+  esac
+}
+
+detect_node_type() {
+  case "$NODE_TYPE" in
+    auto)
+      if [ -e /dev/ipmi0 ] || [ -e /dev/ipmi/0 ]; then printf 'poweredge'; else printf 'desktop'; fi ;;
+    *) printf '%s' "$NODE_TYPE" ;;
+  esac
+}
+
+install_extras() {
+  local pkgs="smartmontools lm-sensors ipmitool nvme-cli" missing=""
+  local p
+  for p in $pkgs; do dpkg-query -W -f='${Status}' "$p" 2>/dev/null | grep -q 'ok installed' || missing="$missing $p"; done
+  if [ -n "$missing" ]; then
+    log "installing: $missing"
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get install -y -qq $missing || die "sensor/SMART packages failed to install"
+  else
+    log "sensor/SMART packages already installed"
+  fi
+
+  payload_get zbx-hwmon.py  /usr/local/bin/zbx-hwmon.py  0755
+  payload_get zbx-smart.py  /usr/local/bin/zbx-smart.py  0755
+  payload_get zbx-smartctl  /usr/local/bin/zbx-smartctl  0755
+  payload_get zabbix-hwmon.sudoers /etc/sudoers.d/zabbix-hwmon 0440
+  visudo -c -f /etc/sudoers.d/zabbix-hwmon >/dev/null || die "sudoers file is invalid: /etc/sudoers.d/zabbix-hwmon"
+  install -d -m 0755 /etc/zabbix/zabbix_agent2.d
+  payload_get zbx-agent-hwmon.conf /etc/zabbix/zabbix_agent2.d/hwmon.conf 0640 root:zabbix
+  payload_get zbx-hwmon.cron /etc/cron.d/zbx-hwmon 0644
+  payload_get zbx-smart.cron /etc/cron.d/zbx-smart 0644
+  # The drive cache must survive a reboot; the collector refuses to run on a cache miss.
+  install -d -m 0755 /var/lib/zbx-smart
+
+  # Sensors need their modules loaded now and after a reboot.
+  if command -v sensors-detect >/dev/null 2>&1; then
+    sensors-detect --auto >/dev/null 2>&1 || warn "sensors-detect reported problems; hwmon readings may be incomplete"
+  fi
+  modprobe coretemp 2>/dev/null || true
+  modprobe ipmi_devintf 2>/dev/null || true
+  modprobe ipmi_si 2>/dev/null || true
+
+  local t0 t1
+  t0=$(date +%s)
+  /usr/local/bin/zbx-smart.py --refresh >/dev/null 2>&1 || warn "drive-health refresh reported problems"
+  t1=$(date +%s)
+  log "drive-health cache: $((t1 - t0))s, $(stat -c%s /var/lib/zbx-smart/cache.json 2>/dev/null || echo 0) bytes"
+
+  # Prove the agent account can read both collectors, not just root: this is the only run
+  # that exercises the sudoers entry and the cache ownership.
+  local hw sw n
+  hw=$(sudo -u zabbix /usr/local/bin/zbx-hwmon.py discovery 2>&1) || warn "hwmon discovery failed for the zabbix user"
+  n=$(printf '%s' "$hw" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data", [])))' 2>/dev/null || echo 0)
+  log "sensors: $n reading(s) discovered"
+  sw=$(sudo -u zabbix /usr/local/bin/zbx-smart.py discovery 2>&1) || warn "smart discovery failed for the zabbix user"
+  n=$(printf '%s' "$sw" | python3 -c 'import json,sys; print(len(json.load(sys.stdin).get("data", [])))' 2>/dev/null || echo 0)
+  log "drives: $n device(s) discovered"
 }
 
 ensure_psk() {
@@ -208,8 +311,13 @@ api_python() { python3 - "$@"; }
 register_host() {
   local host="$1" ip="$2" id="$3" major="$4"
   [ -n "$ZBX_API_TOKEN" ] || die "registration needs an API token: --api-token or ZBX_API_TOKEN (or pass --no-register)"
+  local kind type_template
+  kind=$(detect_node_type)
+  type_template=$(node_type_template "$kind")
+  log "node type: $kind (template: ${type_template:-none})"
   export ZBX_API_URL ZBX_API_TOKEN ZBX_HOST="$host" ZBX_IP="$ip" ZBX_PSKID="$id" \
-         ZBX_PSKFILE="${PSK_FILE_IN:-$PSK_FILE}" ZBX_GROUP="$HOST_GROUP" ZBX_MAJOR="$major" ZBX_PORT
+         ZBX_PSKFILE="${PSK_FILE_IN:-$PSK_FILE}" ZBX_GROUP="$HOST_GROUP" ZBX_MAJOR="$major" ZBX_PORT \
+         ZBX_NODE_TEMPLATE="$type_template"
   api_python <<'PY' || die "registration failed"
 import json, os, sys, urllib.request
 
@@ -244,7 +352,7 @@ else:
     print("created host group %r" % group)
 
 # passive template family: "Linux by Zabbix agent" with an optional version suffix
-templates = call("template.get", {"output": ["templateid", "host"]})
+templates = call("template.get", {"output": ["templateid", "host", "name"]})
 import re
 cands = []
 for t in templates:
@@ -257,12 +365,30 @@ usable = [c for c in cands if c[0] <= int(major)] or [min(cands)]
 pick = max(usable)
 print("template: %s" % pick[2])
 
+# Proxmox-specific templates. The type template links the baseline (network, disks,
+# filesystems, sensors) by template linkage, so a node links exactly one type template plus
+# drive health; linking the baseline as well would duplicate every item.
+want = [os.environ.get("ZBX_NODE_TEMPLATE", "").strip(), "Proxmox drive health (passive)"]
+# A template's visible name may carry a suffix its technical name does not
+# ("Proxmox drive health (passive)" vs "... health passive"), so match both.
+by_name = {}
+for t in templates:
+    by_name.setdefault(t["host"], t["templateid"])
+    by_name.setdefault(t.get("name", t["host"]), t["templateid"])
+extra = []
+for name in [w for w in want if w]:
+    if name in by_name:
+        extra.append(by_name[name])
+        print("template: %s" % name)
+    else:
+        print("warning: template %r not found on this server, not linking it" % name)
+
 payload = {
     "host": host,
     "name": host,
     "groups": [{"groupid": gid}],
     "interfaces": [{"type": 1, "main": 1, "useip": 1, "ip": ip, "dns": "", "port": port}],
-    "templates": [{"templateid": pick[1]}],
+    "templates": [{"templateid": t} for t in [pick[1]] + extra],
     # Passive checks are opened BY the server, so the encryption it uses towards the
     # agent is tls_connect. tls_accept only governs connections the agent opens, and
     # these nodes never open any. Getting these two the wrong way round makes the
@@ -285,6 +411,7 @@ if existing:
                                 "selectParentTemplates": ["templateid"]})
     linked = {t["templateid"] for t in current[0].get("parentTemplates", [])}
     linked.add(pick[1])
+    linked.update(extra)
     payload.pop("host")
     payload["hostid"] = hostid
     payload["templates"] = [{"templateid": t} for t in sorted(linked)]
@@ -378,6 +505,8 @@ main() {
   if [ "$REGISTER_ONLY" -eq 1 ]; then
     [ -n "$PSK_FILE_IN" ] || die "--register-only needs --psk-file (copy it from the node)"
     [ -r "$PSK_FILE_IN" ] || die "cannot read PSK file: $PSK_FILE_IN"
+    # The probe reads the machine this script runs on, which is not the node here.
+    [ "$NODE_TYPE" != "auto" ] || die "--register-only cannot detect the node's hardware: pass --node-type poweredge|desktop|none"
     local vmajor; vmajor="${ZBX_AGENT_MAJOR:-7}"
     register_host "$host" "$ip" "$id" "$vmajor"
     exit 0
@@ -392,13 +521,20 @@ main() {
 
   ensure_psk "$id"
   configure_agent "$host" "$ip" "$id"
+
+  if [ "$EXTRAS" -eq 1 ]; then
+    install_extras
+  else
+    warn "--no-extras: sensors and drive health were not installed"
+  fi
+
   restart_agent
   verify_local "$ip"
 
   if [ "$REGISTER" -eq 0 ]; then
     warn "--no-register: host not registered with Zabbix"
-    printf '\nManual checklist:\n  host:        %s\n  interface:   agent %s:%s (passive)\n  templates:   Linux by Zabbix agent (%s)\n  PSK identity: %s\n  Server=      %s\n' \
-      "$host" "$ip" "$ZBX_PORT" "$major" "$id" "$ZBX_SERVER"
+    printf '\nManual checklist:\n  host:        %s\n  interface:   agent %s:%s (passive)\n  templates:   Linux by Zabbix agent (%s), %s, Proxmox drive health (passive)\n  PSK identity: %s\n  Server=      %s\n' \
+      "$host" "$ip" "$ZBX_PORT" "$major" "$(node_type_template "$(detect_node_type)")" "$id" "$ZBX_SERVER"
     exit 0
   fi
 
