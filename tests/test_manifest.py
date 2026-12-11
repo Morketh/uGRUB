@@ -139,3 +139,13 @@ def test_records_without_an_edition_load_unchanged() -> None:
 def test_invalid_edition_slug_is_rejected() -> None:
     problems = make_record(edition="../etc").validate()
     assert any("invalid edition slug" in problem for problem in problems)
+
+
+def test_auto_install_flag_round_trips_and_is_omitted_when_unset() -> None:
+    plain = make_record()
+    assert plain.auto_install is False
+    # Older manifests carry no such key, so a plain record must not grow one.
+    assert "auto_install" not in plain.to_dict()
+    prepared = make_record(handler="proxmox_installer", auto_install=True)
+    assert prepared.to_dict()["auto_install"] is True
+    assert MediaRecord.from_dict(prepared.to_dict()).auto_install is True

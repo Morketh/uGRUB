@@ -77,6 +77,7 @@ def ingest(
         profiles=profiles,
         payload_sources=dict(payloads),
         notes=list(metadata.notes),
+        auto_install=metadata.auto_install,
     )
     for target in targets:
         result = stage_media(

@@ -113,6 +113,8 @@ class MediaRecord:
         profiles: Provisioning profiles applicable to this media.
         targets: Per-target staging state.
         notes: Detection evidence and caveats.
+        auto_install: Whether the source carries an automated-install configuration;
+            the Proxmox menu entry only then passes the automation token.
     """
 
     media_id: str
@@ -132,6 +134,7 @@ class MediaRecord:
     targets: dict[str, TargetState] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
     payload_sources: dict[str, str] = field(default_factory=dict)
+    auto_install: bool = False
 
     def to_dict(self) -> dict:
         """Return a JSON serialisable representation.
@@ -143,6 +146,8 @@ class MediaRecord:
         payload = asdict(self)
         if not self.edition:
             payload.pop("edition", None)
+        if not self.auto_install:
+            payload.pop("auto_install", None)
         return payload
 
     @classmethod
@@ -181,6 +186,7 @@ class MediaRecord:
             targets=targets,
             notes=list(data.get("notes", [])),
             payload_sources=dict(data.get("payload_sources", {})),
+            auto_install=bool(data.get("auto_install", False)),
         )
 
     def validate(self, categories: set[str] | None = None) -> list[str]:

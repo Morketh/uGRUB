@@ -257,6 +257,30 @@ def proxmox_iso(media_dir: Path) -> Path:
 
 
 @pytest.fixture(scope="session")
+def proxmox_auto_iso(media_dir: Path) -> Path:
+    """Proxmox VE image prepared for automated installation (mode file at the root).
+
+    ``prepare-iso`` adds exactly this file and nothing else, which is what uGRPC keys the
+    installer's automation token off.
+    """
+    return build_iso(
+        media_dir / "proxmox-ve_9.3-1-auto.iso",
+        "PVE",
+        {
+            "boot/linux26": b"kernel",
+            "boot/initrd.img": zstd_bytes(b"original-initramfs\n"),
+            "boot/grub/grub.cfg": b"menuentry 'Install Proxmox VE' {}\n",
+            "efi/boot/bootx64.efi": b"efi",
+            "proxmox/packages/amd64-microcode.deb": b"deb",
+            ".disk/info": b"RELEASE='9.3'\nISORELEASE='1'\nISONAME='proxmox-ve'\nPRODUCT='pve'\n",
+            "auto-installer-mode.toml": (
+                b'mode = "http"\n\n[http]\nurl = "http://192.168.2.210/preseed/proxmox/answer.toml"\n'
+            ),
+        },
+    )
+
+
+@pytest.fixture(scope="session")
 def unknown_iso(media_dir: Path) -> Path:
     """Media that matches no classification rule."""
     return build_iso(media_dir / "mystery-1.0.iso", "MYSTERY DISK", {"README.TXT": b"hello"})

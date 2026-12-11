@@ -12,7 +12,7 @@ import pytest
 from helpers import ingest
 from provisioning.errors import ValidationError
 from provisioning.grub.generate import GrubOptions, render_network_config, render_removable_config, validate_rendered
-from provisioning.grub.model import UNATTENDED_LABEL, build_menu_model
+from provisioning.grub.model import AUTO_LABEL, NORMAL_LABEL, UNATTENDED_LABEL, build_menu_model
 from provisioning.media.detect import ClassificationRules
 from provisioning.media.manifest import MediaManifest
 from provisioning.profiles.load import ProfileRegistry
@@ -383,3 +383,32 @@ def test_serial_only_console_drops_tty0(workspace: Workspace, debian_iso: Path, 
     text = only.combined_text()
     assert "console=ttyS0,115200n8" in text
     assert "console=tty0" not in text
+
+
+def pxe_entry(model, media_id: str):  # noqa: ANN001, ANN201
+    for category in model.categories:
+        for family in category.families:
+            for distro in family.distros:
+                for entry in distro.entries:
+                    if entry.media_id == media_id:
+                        return entry
+    raise AssertionError(f"no menu entry for {media_id}")
+
+
+def test_prepared_proxmox_entry_carries_the_automation_token(
+    workspace: Workspace, proxmox_auto_iso: Path, rules: ClassificationRules, registry: ProfileRegistry
+) -> None:
+    record = ingest(workspace, proxmox_auto_iso, rules, registry, ("pxe",))
+    entry = pxe_entry(pxe_model(record, registry, rules), record.media_id)
+    assert "proxmox-start-auto-installer" in entry.args
+    assert entry.label == AUTO_LABEL
+
+
+def test_plain_proxmox_entry_stays_interactive(
+    workspace: Workspace, proxmox_iso: Path, rules: ClassificationRules, registry: ProfileRegistry
+) -> None:
+    record = ingest(workspace, proxmox_iso, rules, registry, ("pxe",))
+    entry = pxe_entry(pxe_model(record, registry, rules), record.media_id)
+    # The token without a mode file drops the installer to a debug shell.
+    assert "proxmox-start-auto-installer" not in entry.args
+    assert entry.label == NORMAL_LABEL

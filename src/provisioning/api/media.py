@@ -281,6 +281,7 @@ class MediaService:
             targets={},
             notes=notes,
             payload_sources=dict(inspection.payloads),
+            auto_install=metadata.auto_install,
         )
 
         staged_paths: dict[str, str] = {}

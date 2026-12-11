@@ -15,6 +15,7 @@ from provisioning.media.manifest import MediaRecord, TargetState
 from provisioning.profiles.load import Profile, ProfileRegistry
 
 NORMAL_LABEL = "Install normally"
+AUTO_LABEL = "Install automatically (wipes disk)"
 UNATTENDED_LABEL = "Unattended Collective Installer"
 
 # Handlers whose kernel and initrd live in the ISO9660 tree and therefore can be
@@ -235,7 +236,8 @@ def build_menu_model(
 
         distro_node.entries.append(
             MenuEntry(
-                label=NORMAL_LABEL,
+                # An automated image wipes a disk without asking again: say so on the menu.
+                label=AUTO_LABEL if record.auto_install else NORMAL_LABEL,
                 kind="normal",
                 media_id=record.media_id,
                 profile_id=None,
@@ -341,9 +343,14 @@ def _normal_args(record: MediaRecord, target: str) -> tuple[str, ...]:
     if record.handler == "freebsd_installer":
         return ("-D",)
     if record.handler == "proxmox_installer":
-        # Same command line as the ISO's own menu entry, minus the splash
-        # arguments: a network installer prints to the console it has.
-        return ("ro", "ramdisk_size=16777216", "rw")
+        # Proxmox picks its installer mode from this command line: the vendor entry for
+        # "Install Proxmox VE (Automated)" carries proxmox-start-auto-installer, the
+        # interactive ones do not. Passing it to an image with no mode file drops the
+        # installer to a debug shell, so it is only added for a prepared image.
+        args = ["ro", "ramdisk_size=16777216", "rw"]
+        if record.auto_install:
+            args.append("proxmox-start-auto-installer")
+        return tuple(args)
     return ()
 
 

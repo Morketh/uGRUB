@@ -119,3 +119,13 @@ def test_explicit_override_keeps_edition_detection(ubuntu_server_iso: Path, rule
     result = classify(inspect_iso(ubuntu_server_iso), rules, distro="ubuntu")
     assert result.distro == "ubuntu"
     assert result.edition == "server"
+
+
+def test_prepared_proxmox_media_is_flagged_for_automated_installation(
+    proxmox_auto_iso: Path, proxmox_iso: Path, rules: ClassificationRules
+) -> None:
+    """Only an image carrying the mode file may be offered as an unattended entry."""
+    prepared = classify(inspect_iso(proxmox_auto_iso), rules)
+    assert prepared.handler == "proxmox_installer"
+    assert prepared.auto_install is True
+    assert classify(inspect_iso(proxmox_iso), rules).auto_install is False

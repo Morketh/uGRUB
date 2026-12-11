@@ -160,6 +160,8 @@ class MediaMetadata:
         usb: Whether the image can be deployed to USB.
         pxe: Whether the image can be deployed to PXE.
         unattended: Whether an unattended profile can be applied.
+        auto_install: Whether the image carries an automated-install configuration
+            (Proxmox auto-installer mode file).
         edition: Product edition slug from the matched rule, empty when the
             distribution has no edition distinction.
         notes: Detection evidence and caveats.
@@ -177,6 +179,7 @@ class MediaMetadata:
     usb: bool
     pxe: bool
     unattended: bool
+    auto_install: bool = False
     edition: str = ""
     notes: tuple[str, ...] = ()
 
@@ -186,7 +189,8 @@ class MediaMetadata:
         if self.edition:
             name = f"{name} {self.edition.title()}"
         firmware = "+".join(label for label, ok in (("bios", self.bios), ("uefi", self.uefi)) if ok) or "no-firmware"
-        return f"{name} ({self.arch}) [{self.family}/{self.category}] {self.handler} {firmware}"
+        suffix = " automated" if self.auto_install else ""
+        return f"{name} ({self.arch}) [{self.family}/{self.category}] {self.handler} {firmware}{suffix}"
 
 
 def classify(
@@ -280,6 +284,7 @@ def classify(
         usb=usb,
         pxe=pxe,
         unattended=bool(unattended_profiles) and resolved_family == "debian" and pxe and handler == "debian_installer",
+        auto_install=image.has("auto-installer-mode.toml"),
         edition=edition,
         notes=tuple(notes),
     )
