@@ -200,9 +200,11 @@ def test_pxe_plan_ships_the_host_onboarding_package(
     plan = PxeBackend().plan(model_for(record, registry, rules, "pxe"), GrubOptions(), preseed_documents=preseed_documents(registry))
     assert not plan.problems
     onboarding = {a.relative_path: a for a in plan.artifacts if a.relative_path.startswith("onboarding/")}
-    # the runner, the collectors, the agent drop-in, the cron pair and the sudoers entry
+    # the runners, the collectors, the agent drop-in, the cron pair and the sudoers entry
     for name in (
+        "onboarding/onboarding.sh",
         "onboarding/proxmox-node-onboarding.sh",
+        "onboarding/docker-node-onboarding.sh",
         "onboarding/zbx-hwmon.py",
         "onboarding/zbx-smart.py",
         "onboarding/zbx-smartctl",
@@ -214,6 +216,7 @@ def test_pxe_plan_ships_the_host_onboarding_package(
         assert name in onboarding, name
         assert onboarding[name].source is not None
     assert onboarding["onboarding/proxmox-node-onboarding.sh"].mode == 0o755
+    assert onboarding["onboarding/docker-node-onboarding.sh"].mode == 0o755
     assert onboarding["onboarding/zbx-agent-hwmon.conf"].mode == 0o644
 
 

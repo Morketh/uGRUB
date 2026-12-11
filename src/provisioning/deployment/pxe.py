@@ -22,6 +22,7 @@ from provisioning.preseed.compose import PreseedDocument
 # one command; the script falls back to these same files when run from a checkout.
 ONBOARDING_DIR = Path(__file__).resolve().parents[3] / "deploy" / "nfs" / "provisioning" / "onboarding"
 ONBOARDING_FILES = (
+    "docker-node-onboarding.sh",
     "proxmox-node-onboarding.sh",
     "onboarding.sh",
     "zbx-hwmon.py",
