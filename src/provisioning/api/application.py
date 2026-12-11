@@ -52,6 +52,8 @@ class PxeSettings:
         auto_boot: Whether nested menu levels time out instead of waiting.
         boot_path: Labels selected on the way down when ``auto_boot`` is on.
         serial_baud: Baud rate used for that console.
+        proxmox_timezone: Reusable PXE default for generated Proxmox answer files.
+        proxmox_filesystem: Reusable filesystem default for those files.
     """
 
     http_base: str = ""
@@ -79,6 +81,9 @@ class PxeSettings:
     auto_boot: bool = False
     boot_path: tuple[str, ...] = ()
     serial_baud: int = 115200
+    # Reusable Proxmox answer-file defaults: generalized, overridable per run.
+    proxmox_timezone: str = "UTC"
+    proxmox_filesystem: str = "ext4"
 
 
 def _endpoints(http: dict, tftp: dict, interface: str) -> tuple[str, str]:
@@ -169,6 +174,8 @@ def load_pxe_settings(repository: Path) -> PxeSettings:
             auto_boot=bool(menu.get("auto_boot", False)),
             boot_path=tuple(str(item) for item in menu.get("boot_path", ()) or ()),
             serial_baud=int(data.get("console", {}).get("baud", 115200) or 115200),
+            proxmox_timezone=str(data.get("proxmox", {}).get("timezone", "UTC")),
+            proxmox_filesystem=str(data.get("proxmox", {}).get("filesystem", "ext4")),
         )
     except (TypeError, ValueError) as exc:
         raise ValidationError(f"invalid value in {path}: {exc}") from exc

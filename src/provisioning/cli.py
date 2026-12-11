@@ -33,6 +33,7 @@ from provisioning.deployment.usb_device.workflow import (
 )
 from provisioning.errors import ProvisioningError, ValidationError
 from provisioning.log import configure, get_logger
+from provisioning.media import proxmox
 from provisioning.profiles.load import ProfileRegistry
 from provisioning.profiles.validate import validate_registry
 
@@ -165,6 +166,144 @@ def cmd_add_media(args: argparse.Namespace) -> int:
     print(f"registered media {result.media_id}")
     for path in MenuService(context.app).write(tuple(targets), _grub_options(args, context.app)):
         print(f"wrote {path}")
+    return EXIT_OK
+
+
+def _parse_filters(values: list[str]) -> tuple[tuple[str, str], ...]:
+    """Parse repeatable ``KEY=VALUE`` UDEV matches.
+
+    Args:
+        values: Raw option values.
+
+    Returns:
+        Pairs with UDEV-style upper-case keys.
+
+    Raises:
+        ValidationError: If an entry is not ``KEY=VALUE``.
+    """
+    parsed: list[tuple[str, str]] = []
+    for item in values:
+        key, separator, value = item.partition("=")
+        if not separator or not key.strip() or not value.strip():
+            raise ValidationError(f"filter must be KEY=VALUE, got {item!r}")
+        parsed.append((key.strip().upper(), value.strip()))
+    return tuple(parsed)
+
+
+def _answer_config(args: argparse.Namespace, settings) -> proxmox.AnswerConfig:  # noqa: ANN001
+    """Build the answer configuration from the options and the configuration defaults.
+
+    Args:
+        args: Parsed arguments.
+        settings: PXE settings supplying the reusable timezone and filesystem defaults.
+
+    Returns:
+        Configuration to render.
+
+    Raises:
+        ValidationError: If the credential is missing or two sources are given.
+    """
+    if args.root_password_hash and args.root_password_hash_file:
+        raise ValidationError("pass either --root-password-hash or --root-password-hash-file, not both")
+    if args.root_password_hash_file:
+        hash_value = Path(args.root_password_hash_file).read_text(encoding="utf-8").strip()
+    elif args.root_password_hash:
+        hash_value = args.root_password_hash
+    else:
+        raise ValidationError(
+            "answer generation needs the root password hash: --root-password-hash-file PATH is preferred "
+            "('openssl passwd -6' prints one); --root-password-hash HASH is visible in the process list"
+        )
+    ssh_keys = tuple(Path(item).read_text(encoding="utf-8").strip() for item in args.ssh_key_file)
+    fqdn = args.fqdn or proxmox.DEFAULT_FQDN
+    filesystem = args.filesystem or settings.proxmox_filesystem
+    zfs_raid = args.zfs_raid or ("RAID0" if filesystem == "zfs" else "")
+    return proxmox.AnswerConfig(
+        root_password_hash=hash_value,
+        timezone=args.timezone or settings.proxmox_timezone,
+        keyboard=args.keyboard or proxmox.DEFAULT_KEYBOARD,
+        country=args.country or proxmox.DEFAULT_COUNTRY,
+        fqdn=fqdn,
+        mailto=args.mailto or f"root@{fqdn}",
+        ssh_keys=ssh_keys,
+        network_source="from-answer" if args.network == "static" else "from-dhcp",
+        cidr=args.cidr or "",
+        gateway=args.gateway or "",
+        dns=args.dns or "",
+        nic_filter=_parse_filters(args.nic_filter),
+        filesystem=filesystem,
+        disk_list=tuple(args.disk),
+        disk_filter=_parse_filters(args.disk_filter),
+        filter_match=args.filter_match,
+        zfs_raid=zfs_raid,
+    )
+
+
+def cmd_proxmox_auto(args: argparse.Namespace) -> int:
+    """Generate a Proxmox answer file, then prepare and optionally stage the ISO."""
+    context = Context.load(args)
+    iso = Path(args.iso)
+    inspection = MediaService(context.app).inspect(iso)
+    if inspection.metadata.handler != "proxmox_installer":
+        raise ValidationError(f"{iso.name} is not a Proxmox installer image (handler: {inspection.metadata.handler})")
+    settings = context.app.settings
+    save_dir = Path(args.save_dir) if args.save_dir else Path.home() / ".config" / "ugrub" / "proxmox"
+    url = args.url or proxmox.answer_url(settings.http_base, settings.preseed_prefix, args.name)
+
+    if args.answer:
+        answer_path = Path(args.answer)
+        if not answer_path.is_file():
+            raise ValidationError(f"answer file not found: {answer_path}")
+        proxmox.validate_answer(answer_path)
+        print(f"answer file valid: {answer_path}")
+    else:
+        config = _answer_config(args, settings)
+        text = proxmox.render_answer(config)
+        answer_path = save_dir / f"{args.name}.toml"
+        # A rejected answer is never kept: dry runs validate in a directory that is removed.
+        if args.dry_run:
+            proxmox.check_answer(text, None)
+            print(f"answer file validated but not saved: {answer_path}")
+        else:
+            proxmox.check_answer(text, save_dir)
+            proxmox.save_answer(answer_path, text)
+            print(f"answer file {answer_path} (mode 0600, contents not printed)")
+        for line in proxmox.describe(config):
+            print(f"  {line}")
+        if not args.fqdn:
+            print("note: fqdn defaulted to pve.local — pass --fqdn to name this node")
+
+    out = Path(args.out) if args.out else context.workspace.root / "incoming" / f"{iso.stem}-auto.iso"
+    if args.generate_only:
+        print("generate-only: nothing published and no ISO prepared")
+        return EXIT_OK
+    if args.dry_run:
+        print(f"would publish {answer_path} -> {url}")
+        print(f"would pin {url} into {out}")
+        if args.stage:
+            print(f"would stage {out.name} for pxe and rebuild the menus")
+        return EXIT_OK
+
+    published = proxmox.publish_answer(
+        context.workspace,
+        answer_path,
+        name=args.name,
+        http_base=settings.http_base,
+        preseed_prefix=settings.preseed_prefix,
+    )
+    print(f"published {published.path}")
+    if url != published.url:
+        print(f"pinned url {url}; that address must also reach {published.path}")
+    proxmox.prepare_iso(iso, out, url=url)
+    print(f"prepared {out} ({out.stat().st_size} bytes)")
+    print(proxmox.inspect_prepared(out, url=url).strip())
+    if args.stage:
+        result = MediaService(context.app).add(out, ("pxe",), overwrite=True)
+        print(f"staged {out.name} for pxe at {result.staged_paths.get('pxe', '')}")
+        for path in MenuService(context.app).write(("pxe",), _grub_options(args, context.app)):
+            print(f"wrote {path}")
+    else:
+        print(f"next: ugrpc provision add-media --iso {out} --target pxe --overwrite")
     return EXIT_OK
 
 
@@ -655,6 +794,59 @@ def build_parser() -> argparse.ArgumentParser:
     overrides(add)
     common(add)
     add.set_defaults(func=cmd_add_media)
+
+    auto = commands.add_parser(
+        "proxmox-auto",
+        help="generate a Proxmox answer file, prepare the ISO that fetches it over HTTP, optionally stage it",
+    )
+    auto.add_argument("--iso", required=True, type=Path, help="original Proxmox VE ISO")
+    auto.add_argument("--answer", type=Path, help="use this answer file verbatim instead of generating one")
+    auto.add_argument("--name", default="answer", help="file stem for the saved and published answer (default: answer)")
+    auto.add_argument("--save-dir", type=Path, help="operator-owned copy (default: ~/.config/ugrub/proxmox)")
+    auto.add_argument("--out", type=Path, help="prepared ISO (default: <root>/incoming/<iso>-auto.iso)")
+    auto.add_argument("--url", help="override the answer URL pinned into the ISO")
+    auto.add_argument(
+        "--root-password-hash-file",
+        type=Path,
+        help="file holding a crypt(3) hash from 'openssl passwd -6' (preferred: never on the command line)",
+    )
+    auto.add_argument("--root-password-hash", help="crypt(3) hash inline (visible in the process list)")
+    auto.add_argument("--timezone", help="installer timezone (default: [proxmox] timezone, else UTC)")
+    auto.add_argument("--keyboard", help="console keyboard layout (default: en-us)")
+    auto.add_argument("--country", help="country code (default: us)")
+    auto.add_argument("--fqdn", help="fully-qualified node name (default: pve.local)")
+    auto.add_argument("--mailto", help="administrator mailbox (default: root@<fqdn>)")
+    auto.add_argument("--ssh-key-file", action="append", default=[], help="OpenSSH public key for root (repeatable)")
+    auto.add_argument("--network", choices=["dhcp", "static"], help="network source (default: dhcp)")
+    auto.add_argument("--cidr", help="static address, A.B.C.D/NN (with --network static)")
+    auto.add_argument("--gateway", help="static default gateway (with --network static)")
+    auto.add_argument("--dns", help="static resolver IP (with --network static; the schema carries one)")
+    auto.add_argument(
+        "--nic-filter",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="UDEV match selecting the interface, as 'device-match network' accepts it (repeatable)",
+    )
+    auto.add_argument(
+        "--filesystem",
+        choices=list(proxmox.FILESYSTEMS),
+        help="root filesystem (default: [proxmox] filesystem, else ext4)",
+    )
+    auto.add_argument("--disk", action="append", default=[], help="explicit device, /dev/... (repeatable)")
+    auto.add_argument(
+        "--disk-filter",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="UDEV match the installer resolves on the target, as 'device-match disk' accepts it (repeatable)",
+    )
+    auto.add_argument("--filter-match", choices=["any", "all"], default="all", help="combine disk filters (default all)")
+    auto.add_argument("--zfs-raid", choices=list(proxmox.ZFS_RAIDS), help="ZFS raid level (default RAID0)")
+    auto.add_argument("--generate-only", action="store_true", help="generate and validate only; publish nothing")
+    auto.add_argument("--stage", action="store_true", help="stage the prepared ISO for pxe and rebuild the menus")
+    auto.add_argument("--dry-run", action="store_true")
+    auto.set_defaults(func=cmd_proxmox_auto)
 
     remove = commands.add_parser("remove-media", help="remove staged media")
     remove.add_argument("--media-id", required=True)
