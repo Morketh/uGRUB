@@ -1,13 +1,15 @@
 # Onboarding
 
-Two scripts, one per kind of host. They share a design (PSK inbound, idempotent,
-API-registered, verified at the end) and differ in one thing: which side opens the
-connection.
+Three scripts, one per kind of host. The two Zabbix ones share a design (PSK inbound,
+idempotent, API-registered, verified at the end) and differ in one thing: which side opens
+the connection. `docker-node-onboarding.sh` is the third kind — a Docker host that Dockhand
+manages through the Hawser agent, no Zabbix agent involved.
 
 | Script | Used for | Checks | Agent source | Templates |
 |---|---|---|---|---|
 | `onboarding.sh` | application hosts, workstations, tailnet members | active | Zabbix repository (8.x) | `… active <major>` |
 | `proxmox-node-onboarding.sh` | Proxmox VE cluster nodes | **passive** | Debian package (7.x) | passive `<major>` |
+| `docker-node-onboarding.sh` | Docker hosts managed by Dockhand (Hawser edge) | none | Docker + Tailscale upstream installers | none |
 
 ## Running it on a new node (the standard path)
 
@@ -40,6 +42,36 @@ API; the node type must be given because the hardware probe would read the wrong
 
 The files are served out of the PXE content store (`onboarding/` in the deployment plan) and
 `ugrpc provision deploy --target pxe` re-publishes them; see `docs/api.md` for the plan.
+
+## Docker hosts: Tailscale and Hawser (edge)
+
+A Docker host that Dockhand manages gets this script instead of a Zabbix agent: it installs
+the engine, joins the tailnet under the name it is given, and runs the Hawser agent in edge
+mode — the agent dials out over a WebSocket, so the host needs no inbound port and works
+behind NAT. Dockhand must be reachable over the tailnet, which is why Tailscale goes first.
+
+```
+curl -fsS http://192.168.2.210/onboarding/docker-node-onboarding.sh \
+  | sudo DOCKHAND_SERVER_URL=wss://<dockhand>/api/hawser/connect \
+         HAWSER_TOKEN=... bash -s -- --host NEW_NAME
+```
+
+| Flag | Effect |
+|---|---|
+| `--full` | Docker + Tailscale + Hawser (the default) |
+| `--no-docker` | skip the engine; Hawser goes with it, since it manages containers |
+| `--no-tailnet` | skip installing Tailscale and joining the tailnet |
+| `--host NAME` | OS hostname, tailnet name and Hawser agent name (default `hostname -s`) |
+
+`--host` renames the node everywhere it is named: `hostnamectl` (and the `127.0.1.1` line in
+`/etc/hosts`), the tailnet hostname and the Hawser agent name. A skipped rename is a no-op.
+The token lives in `/etc/hawser/config` (mode 0600) and reaches the container
+through `--env-file`, so it is never on a command line; the token itself comes from
+Dockhand → Settings → Environments. `TS_AUTHKEY` makes the tailnet join unattended —
+without it `tailscale up` prints a login URL to approve. Re-running changes nothing when
+nothing drifted; a different image, `DOCKHAND_SERVER_URL` or `--host` recreates the
+container. `--self-test` checks argument parsing, hostname validation and the rendered
+config without root and without touching the system.
 
 ## Why the Proxmox nodes are passive
 
