@@ -8,13 +8,26 @@ every Debian installer entry when `[logging] host` is set in `config/pxe.toml`.
 address, a new file per session, a `latest.log` symlink per source and size
 rotation. Nothing but stdlib is required.
 
+It runs as the `syslog` service of the PXE stack (`pxe/compose.yaml`):
+
+```
+docker compose up -d --no-deps syslog
+```
+
+The service uses host networking so the collector sees the client's own source address (the
+per-client directories are keyed on it), and binds `UGRUB_SYSLOG_ADDR` (default
+`192.168.2.210`) rather than every interface. `UGRUB_LOGS` sets where the session files land
+(default `/srv/nfs/logs/installer`, mounted at `/var/log/installer`).
+
+Without compose, the same container by hand:
+
 ```
 docker run -d --name pxe-syslog --restart unless-stopped \
-  -p 192.168.2.210:514:514/udp \
+  --network host \
   -v /srv/pxe/syslog:/app:ro \
   -v /srv/pxe/logs/installer:/var/log/installer \
   python:3-alpine python3 /app/collector.py \
-    --dir /var/log/installer --bind 0.0.0.0 --port 514
+    --dir /var/log/installer --bind 192.168.2.210 --port 514
 ```
 
 The port is published on the provisioning interface only, so the collector is not

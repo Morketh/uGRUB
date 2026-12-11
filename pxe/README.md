@@ -1,12 +1,13 @@
 # PXE stack
 
-Three services, one compose project, independent lifecycles:
+Four services, one compose project, independent lifecycles:
 
 | Service | Container | Network | Purpose |
 |---|---|---|---|
 | `http` | `ugrub-http` | bridge, port 8080 | nginx serving media, preseed files and the network GRUB menu. |
 | `tftp` | `ugrub-tftp` | host | Serves the bootloader payloads (69/udp). |
 | `dnsmasq` | `ugrub-dnsmasq` | host | Proxy DHCP: injects boot options, never allocates leases. |
+| `syslog` | `ugrub-syslog` | host | Debian Installer remote syslog on UDP 514, one session file per client (see `syslog/README.md`). |
 
 The HTTP service runs upstream `nginx:stable-alpine` with the server block the
 control plane generates at `generated/pxe/nginx.conf`; that file is the only

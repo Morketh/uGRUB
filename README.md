@@ -259,9 +259,11 @@ the failure report format and the manual hardware validation procedure (not yet 
 
 ## PXE target
 
-`pxe/compose.yaml` runs three services with independent lifecycles: `http` (nginx serving
-media, preseed, menus and the onboarding package), `tftp` (bootloader payloads) and `dnsmasq`
-(proxy DHCP — it injects boot options, `dhcp-range=...,proxy`, and allocates no leases).
+`pxe/compose.yaml` runs four services with independent lifecycles: `http` (nginx serving
+media, preseed, menus and the onboarding package), `tftp` (bootloader payloads), `dnsmasq`
+(proxy DHCP — it injects boot options, `dhcp-range=...,proxy`, and allocates no leases) and
+`syslog` (the Debian Installer's remote log on UDP 514, enabled by `[logging] host` in
+`config/pxe.toml`).
 `ugrpc` never starts them; it generates their configuration, and installing that configuration
 is an operator action (`deploy --target pxe` prints the commands it did not run).
 

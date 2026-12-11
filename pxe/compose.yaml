@@ -62,3 +62,39 @@ services:
       - "./dnsmasq/dnsmasq.conf:/etc/dnsmasq.conf:ro"
     # Logs are the only way to prove boot options are being injected:
     #   docker compose logs -f dnsmasq
+
+  # Debian Installer remote syslog (UDP 514). d-i only sends its log when the boot
+  # entry carries `log_host=<this host> log_port=514`, which ugrpc adds to every
+  # Debian installer entry once `[logging] host` is set in config/pxe.toml.
+  #
+  # Host networking because the collector binds UDP 514 itself: publishing the port
+  # through docker-proxy would also work, but then the source address d-i sees is
+  # the proxy, and the per-source session directories are keyed on it. UGRUB_SYSLOG_ADDR
+  # keeps the socket on the provisioning interface instead of every interface.
+  syslog:
+    image: python:3-alpine
+    container_name: ugrub-syslog
+    restart: unless-stopped
+    network_mode: host
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - python3
+      - /app/collector.py
+      - --dir
+      - /var/log/installer
+      - --bind
+      - "${UGRUB_SYSLOG_ADDR:-192.168.2.210}"
+      - --port
+      - "514"
+    volumes:
+      # The collector itself: stdlib only, so no image build is needed.
+      - ./syslog:/app:ro
+      # Where the per-client session files are written; written by the collector,
+      # so they survive the installer.
+      - "${UGRUB_LOGS:-/srv/nfs/logs/installer}:/var/log/installer"
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
